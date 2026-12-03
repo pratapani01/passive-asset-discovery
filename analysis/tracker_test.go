@@ -1,4 +1,4 @@
-package main
+package analysis
 
 import (
 	"encoding/json"
@@ -22,7 +22,7 @@ func trackerFromFile(t *testing.T, path string) *Tracker {
 	defer src.Close()
 
 	tracker := NewTracker()
-	if err := readPackets(src, tracker); err != nil {
+	if err := tracker.Consume(src); err != nil {
 		t.Logf("capture ended early: %v", err)
 	}
 	return tracker

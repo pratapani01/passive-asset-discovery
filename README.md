@@ -198,13 +198,32 @@ sample captures are public Wireshark sample files. Captures of a real home or
 office network must not be committed; `.gitignore` already excludes
 `testdata/home.pcap`, `testdata/home.pcapng` and `testdata/*.local.*`.
 
+### Known issues and regression cases
+
+Some behaviours are known to be wrong and are tracked as tests that are skipped
+in a normal run. Run them with one command; they are expected to fail until
+the named work package is done:
+
+```
+RUN_KNOWN_BUGS=1 go test ./analysis ./cmd -run Regression
+```
+
+| Test | Problem | Fix planned in |
+| --- | --- | --- |
+| `TestRegressionStaleIP` | A device that changes address keeps its first IP. | WP4 |
+| `TestRegressionRoutedBannerDoesNotChangeGateway` | A banner sent by a remote server through the router turns the router into a camera. | WP4 |
+| `TestRegressionDHCPAckOnly` | A client is not learned from a DHCP ACK alone. | WP5 |
+| `TestRegressionTruncatedFileExitCode` | A truncated capture file exits with status 0. | WP8 |
+
+The test packets are built in code; no real capture is stored in the repository.
+
 ## Project layout
 
 | Path | Purpose |
 | --- | --- |
-| `cmd/` | Command line, device tracker, web server. |
+| `cmd/` | Command line and web server. |
 | `capture/` | `PacketSource` interface, pcap/pcapng reader, live reader (`tshark`). |
-| `analysis/` | Pulls facts out of a packet: MAC, IP, ARP, DHCP, mDNS, HTTP, SSDP, ports. |
+| `analysis/` | Pulls facts out of a packet (MAC, IP, ARP, DHCP, mDNS, HTTP, SSDP, ports) and keeps the device inventory (`Tracker`). It can be tested without the web server. |
 | `fingerprints/` | OUI vendor lookup (`oui.txt`) and the device type rules. |
 | `web/` | The viewer page, embedded into the binary. |
 | `testdata/` | Sample captures used by the tests. |
