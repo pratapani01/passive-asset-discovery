@@ -58,6 +58,10 @@ var stats struct {
 	types                                      [16]atomic.Int64
 	dirs                                       [8]atomic.Int64
 
+	dot11                                  [4][16]atomic.Int64
+	dot11Protected, dot11Clear, snapFound  atomic.Int64
+	snapIPv4, snapIPv6, snapARP, snapOther atomic.Int64
+
 	mu         sync.Mutex
 	components map[uint16]int64
 	events     []string
@@ -95,7 +99,11 @@ func onData(context, data uintptr) uintptr {
 	}
 
 	if uint64(d.PacketOffset)+uint64(d.PacketLength) <= uint64(d.DataSize) && d.PacketLength >= 14 {
-		frame := bytesAt(d.Data+uintptr(d.PacketOffset), 14)
+		n := int(d.PacketLength)
+		if n > 48 {
+			n = 48
+		}
+		frame := bytesAt(d.Data+uintptr(d.PacketOffset), n)
 		switch binary.BigEndian.Uint16(frame[12:]) {
 		case 0x0800:
 			stats.ipv4.Add(1)
@@ -106,10 +114,55 @@ func onData(context, data uintptr) uintptr {
 		default:
 			stats.otherEther.Add(1)
 		}
+		classifyDot11(frame)
 	} else {
 		stats.tooShort.Add(1)
 	}
 	return 0
+}
+
+func classifyDot11(f []byte) {
+	if len(f) < 24 {
+		return
+	}
+	typ := int(f[0]>>2) & 3
+	sub := int(f[0] >> 4)
+	stats.dot11[typ][sub].Add(1)
+	if typ != 2 {
+		return
+	}
+
+	flags := f[1]
+	if flags&0x40 != 0 {
+		stats.dot11Protected.Add(1)
+		return
+	}
+	stats.dot11Clear.Add(1)
+
+	hdr := 24
+	if flags&0x03 == 0x03 {
+		hdr += 6
+	}
+	if sub&8 != 0 {
+		hdr += 2
+		if flags&0x80 != 0 {
+			hdr += 4
+		}
+	}
+	if len(f) < hdr+8 || f[hdr] != 0xaa || f[hdr+1] != 0xaa || f[hdr+2] != 0x03 {
+		return
+	}
+	stats.snapFound.Add(1)
+	switch binary.BigEndian.Uint16(f[hdr+6:]) {
+	case 0x0800:
+		stats.snapIPv4.Add(1)
+	case 0x86dd:
+		stats.snapIPv6.Add(1)
+	case 0x0806:
+		stats.snapARP.Add(1)
+	default:
+		stats.snapOther.Add(1)
+	}
 }
 
 func onEvent(context, info, kind uintptr) uintptr {
@@ -253,6 +306,18 @@ func printSummary(seconds int) {
 	}
 	fmt.Printf("frame starts like Ethernet: IPv4 %d, IPv6 %d, ARP %d, other %d, too short %d\n",
 		stats.ipv4.Load(), stats.ipv6.Load(), stats.arp.Load(), stats.otherEther.Load(), stats.tooShort.Load())
+
+	fmt.Println("if frames are 802.11 (type 0 management, 1 control, 2 data):")
+	for t := range stats.dot11 {
+		for sub := range stats.dot11[t] {
+			if n := stats.dot11[t][sub].Load(); n > 0 {
+				fmt.Printf("  type %d subtype %d: %d\n", t, sub, n)
+			}
+		}
+	}
+	fmt.Printf("802.11 data frames: protected (encrypted) %d, readable %d\n", stats.dot11Protected.Load(), stats.dot11Clear.Load())
+	fmt.Printf("readable data frames with LLC/SNAP: %d (IPv4 %d, IPv6 %d, ARP %d, other %d)\n",
+		stats.snapFound.Load(), stats.snapIPv4.Load(), stats.snapIPv6.Load(), stats.snapARP.Load(), stats.snapOther.Load())
 
 	stats.mu.Lock()
 	defer stats.mu.Unlock()
