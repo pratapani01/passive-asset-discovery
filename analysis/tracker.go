@@ -16,6 +16,7 @@ import (
 
 type device struct {
 	ip        string
+	oldIPs    []string // addresses this MAC used before ip, oldest first
 	firstSeen time.Time
 	lastSeen  time.Time
 	hostname  string
@@ -35,10 +36,41 @@ func (d *device) addEvidence(ev string) {
 	d.evidence = append(d.evidence, ev)
 }
 
+const maxOldIPs = 8
+
+// setIP records the address the device is using now. Packets arrive in time
+// order, so the latest one wins; the address it replaces goes to the history.
 func (d *device) setIP(ip string) {
-	if d.ip == "" {
-		d.ip = ip
+	if ip == d.ip {
+		return
 	}
+	if d.ip != "" {
+		d.oldIPs = append(d.oldIPs, d.ip)
+		if len(d.oldIPs) > maxOldIPs {
+			d.oldIPs = d.oldIPs[len(d.oldIPs)-maxOldIPs:]
+		}
+	}
+	d.ip = ip
+}
+
+// previousIPs lists earlier addresses, without the current one or repeats.
+func (d *device) previousIPs() []string {
+	var out []string
+	for _, ip := range d.oldIPs {
+		if ip == d.ip {
+			continue
+		}
+		dup := false
+		for _, o := range out {
+			if o == ip {
+				dup = true
+			}
+		}
+		if !dup {
+			out = append(out, ip)
+		}
+	}
+	return out
 }
 
 // PacketReader is the input contract of the analysis. capture.PacketSource
@@ -149,7 +181,9 @@ func (t *Tracker) Add(packet gopacket.Packet) {
 		d.addEvidence(ev)
 		d.mdnsGuess = keepKnown(d.mdnsGuess, guess)
 	}
-	if banner, ev, ok := HTTPBannerClue(packet); ok {
+	// A banner from a public address was sent by a remote server and only
+	// relayed by this MAC (the router), so it says nothing about this device.
+	if banner, ev, ok := HTTPBannerClue(packet); ok && info.IP != "" {
 		d.addEvidence(ev)
 		d.httpGuess = keepKnown(d.httpGuess, fingerprints.GuessTypeFromBanner(banner))
 	}
@@ -204,15 +238,16 @@ func (t *Tracker) Snapshot() []Asset {
 		}
 
 		assets = append(assets, Asset{
-			IP:         d.ip,
-			MAC:        mac,
-			Vendor:     vendor,
-			DeviceType: deviceType,
-			Confidence: confidence,
-			Hostname:   d.hostname,
-			Evidence:   evidence,
-			FirstSeen:  d.firstSeen.UTC().Format(time.RFC3339),
-			LastSeen:   d.lastSeen.UTC().Format(time.RFC3339),
+			IP:          d.ip,
+			PreviousIPs: d.previousIPs(),
+			MAC:         mac,
+			Vendor:      vendor,
+			DeviceType:  deviceType,
+			Confidence:  confidence,
+			Hostname:    d.hostname,
+			Evidence:    evidence,
+			FirstSeen:   d.firstSeen.UTC().Format(time.RFC3339),
+			LastSeen:    d.lastSeen.UTC().Format(time.RFC3339),
 		})
 	}
 
