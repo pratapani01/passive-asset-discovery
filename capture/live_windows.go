@@ -206,15 +206,26 @@ func enumSources(enum *syscall.Proc, handle uintptr) ([]dataSource, []uint64, er
 		return nil, nil, fmt.Errorf("data source count %d looks wrong", count)
 	}
 
+	ptrs := make([]uintptr, count)
+	for i := range ptrs {
+		ptrs[i] = *(*uintptr)(ptrFrom(base + 8 + uintptr(i)*8))
+	}
+
 	out := make([]dataSource, 0, count)
-	for i := 0; i < count; i++ {
-		ptr := *(*uintptr)(ptrFrom(base + 8 + uintptr(i)*8))
+	for i, ptr := range ptrs {
 		ds := dataSource{name: readUTF16(ptr+4, maxSourceName), ptr: ptr}
-		// Only read raw bytes when they are inside the buffer we own.
+		// Only read raw bytes inside the buffer we own, and stop where the
+		// next spec starts so one spec never contains another's bytes.
 		if ptr >= base && ptr < end {
-			n := uintptr(specWindow)
-			if ptr+n > end {
-				n = end - ptr
+			limit := end
+			for j, other := range ptrs {
+				if j != i && other > ptr && other < limit {
+					limit = other
+				}
+			}
+			n := limit - ptr
+			if n > specWindow {
+				n = specWindow
 			}
 			ds.spec = append([]byte(nil), bytesAt(ptr, int(n))...)
 		}
