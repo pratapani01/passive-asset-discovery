@@ -87,9 +87,11 @@ func (t *StatusTracker) Skip() {
 	t.mu.Unlock()
 }
 
-func (t *StatusTracker) Drop() {
+func (t *StatusTracker) Drop() { t.DropN(1) }
+
+func (t *StatusTracker) DropN(n uint64) {
 	t.mu.Lock()
-	t.s.Dropped++
+	t.s.Dropped += n
 	t.mu.Unlock()
 }
 
