@@ -44,6 +44,20 @@
       color: #555;
     }
 
+    #capture {
+      margin: 0 0 10px;
+      padding: 10px;
+      background: white;
+      border: 1px solid #ddd;
+      border-radius: 5px;
+    }
+
+    #capture.running { border-left: 6px solid green; }
+    #capture.idle { border-left: 6px solid orange; }
+    #capture.starting { border-left: 6px solid gray; }
+    #capture.stopped { border-left: 6px solid gray; }
+    #capture.failed, #capture.permission_required { border-left: 6px solid #b00020; }
+
     #network {
       font-weight: bold;
       margin-bottom: 15px;
@@ -59,6 +73,7 @@
   <h1>Discovered Devices</h1>
 
   <p id="status">Loading...</p>
+  <p id="capture"></p>
   <p id="network"></p>
 
   <table>
@@ -87,7 +102,37 @@
       return td;
     }
 
+    const stateText = {
+      starting: 'Starting capture...',
+      running: 'Capturing',
+      idle: 'Capture is running but no packets arrived for 10 seconds',
+      stopped: 'Not capturing (capture file or stopped)',
+      failed: 'Capture failed',
+      permission_required: 'Permission required'
+    };
+
+    async function showCapture() {
+      const el = document.getElementById('capture');
+      try {
+        const s = await (await fetch('/status.json', { cache: 'no-store' })).json();
+        el.className = s.state;
+        let text = (stateText[s.state] || s.state) +
+          (s.interface ? ' on ' + s.interface : '');
+        if (s.state === 'running' || s.state === 'idle') {
+          text += '  |  packets: ' + s.packets +
+            '  |  skipped: ' + s.skipped +
+            '  |  dropped: ' + s.dropped;
+        }
+        if (s.error) text += '  |  ' + s.error;
+        el.textContent = text;
+      } catch (e) {
+        el.className = '';
+        el.textContent = 'Capture status unavailable';
+      }
+    }
+
     async function refresh() {
+      showCapture();
       const status = document.getElementById('status');
 
       try {

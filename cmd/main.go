@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -64,6 +65,7 @@ func main() {
 	stop := func() {}
 
 	var status *capture.StatusTracker
+	var ln net.Listener
 
 	if args[0] == "live" {
 		iface := capture.DefaultInterface()
@@ -72,6 +74,12 @@ func main() {
 		}
 		if iface == "" {
 			fatal("no default interface on this system, pass one (for example: passive-scan live wlan0)")
+		}
+
+		// Take the viewer port first: if it is busy, say so before capturing.
+		var err error
+		if ln, err = net.Listen("tcp", *addr); err != nil {
+			fatal(err.Error())
 		}
 
 		status = capture.NewStatusTracker(iface)
@@ -175,8 +183,14 @@ func main() {
 	}
 	fmt.Fprintf(os.Stderr, "Viewer: http://%s/viewer.html (Ctrl+C to stop)\n", shown)
 
-	srv := &http.Server{Addr: *addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
-	if err := srv.ListenAndServe(); err != nil {
+	if ln == nil {
+		var err error
+		if ln, err = net.Listen("tcp", *addr); err != nil {
+			fatal(err.Error())
+		}
+	}
+	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	if err := srv.Serve(ln); err != nil {
 		stop()
 		fatal(err.Error())
 	}

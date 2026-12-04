@@ -13,8 +13,9 @@ web page that refreshes by itself.
 ## What it can do today
 
 - Read recorded captures in pcap and pcapng format.
-- Listen live on a network interface (through Wireshark's `tshark`, so the tool
-  itself stays pure Go and builds without CGO).
+- Listen live on a network interface. On Windows this is built in (Windows
+  Packet Monitor, no Wireshark or Npcap needed). Linux and macOS still use
+  Wireshark's `tshark`. The tool itself stays pure Go and builds without CGO.
 - List every device seen, with first-seen and last-seen times. A device that
   joins while the tool is running appears within a few seconds.
 - Look up the vendor from the MAC address using the full IEEE OUI list, which is
@@ -36,10 +37,13 @@ web page that refreshes by itself.
 - To build: Go 1.21 or newer, and internet access the first time to download
   the `gopacket` module.
 - To read a capture file: nothing else.
-- To capture live: Wireshark (it provides `tshark`). On Windows this also
-  installs Npcap. Capturing needs permission: run the terminal as
-  Administrator on Windows, use `sudo` on Linux or macOS, or allow non-root
-  capture for Wireshark on your system.
+- To capture live on Windows: nothing to install, but the terminal must be run
+  as Administrator (Windows 10/11 with `Pktmonapi.dll`; tested on Windows 11
+  build 26300 with an Intel AX200 adapter, other versions are not tested yet).
+  If the permission is missing the viewer starts anyway and shows
+  "Permission required".
+- To capture live on Linux or macOS: Wireshark (it provides `tshark`), and
+  `sudo` or non-root capture rights for Wireshark.
 
 ## Quick start
 
@@ -58,7 +62,12 @@ Capture live on Wi-Fi (Windows):
 go run ./cmd live Wi-Fi
 ```
 
-Other systems need the interface name. List the available names with
+Run it from a terminal opened as Administrator. `Wi-Fi` is the Windows
+interface name; the tool finds the matching Packet Monitor data source by the
+adapter's MAC address. You can also pass the data source name shown by
+`pktmon list` (for example `Netwtw10.sys`).
+
+Linux and macOS need the interface name. List the available names with
 `tshark -D`, then for example:
 
 ```
@@ -79,7 +88,7 @@ passive-scan [flags] live [interface]
 | Flag | Default | Meaning |
 | --- | --- | --- |
 | `-addr` | `127.0.0.1:8080` | Address the web viewer listens on. The default is reachable from this computer only. Use `:8080` to share it on the local network. |
-| `-tshark` | found automatically | Path to `tshark`, for live mode. It is looked up on `PATH` and in the default Wireshark install folders. |
+| `-tshark` | found automatically | Path to `tshark`, for live mode on Linux and macOS only. It is looked up on `PATH` and in the default Wireshark install folders. |
 | `-no-web` | off | In file mode, print the JSON and exit. |
 
 ## Web viewer and endpoints
@@ -92,6 +101,7 @@ it.
 | `/viewer.html` | The device table. It refreshes every 3 seconds. |
 | `/assets.json` | The device list as JSON. |
 | `/network.json` | Subnet, gateway and device count. |
+| `/status.json` | Capture state (`starting`, `running`, `idle`, `stopped`, `failed`, `permission_required`), packet, skipped and dropped counters, and the error if any. |
 
 ## Output format
 
@@ -222,7 +232,7 @@ The test packets are built in code; no real capture is stored in the repository.
 | Path | Purpose |
 | --- | --- |
 | `cmd/` | Command line and web server. |
-| `capture/` | `PacketSource` interface, pcap/pcapng reader, live reader (`tshark`). |
+| `capture/` | `PacketSource` interface, pcap/pcapng reader, native Windows live capture (Packet Monitor, 802.11 to Ethernet conversion), `tshark` reader for Linux/macOS, capture status. |
 | `analysis/` | Pulls facts out of a packet (MAC, IP, ARP, DHCP, mDNS, HTTP, SSDP, ports) and keeps the device inventory (`Tracker`). It can be tested without the web server. |
 | `fingerprints/` | OUI vendor lookup (`oui.txt`) and the device type rules. |
 | `web/` | The viewer page, embedded into the binary. |
@@ -248,8 +258,10 @@ source of packets can be added without changing the analysis code.
 - The inventory lives in memory and is lost when the tool stops.
 - The viewer has no login. Keep the default local address unless the network is
   trusted.
-- Live mode has been tried on Windows with Wi-Fi. Linux and macOS use the same
-  code path but are not tested yet.
+- Native live capture has been tried on Windows 11 (build 26300) with Wi-Fi
+  only. Frames are read after Windows has decrypted them; frames that are still
+  encrypted, management frames and A-MSDU frames are counted as skipped.
+- Linux and macOS live capture still go through `tshark` and are not tested.
 
 ## Possible next steps
 
