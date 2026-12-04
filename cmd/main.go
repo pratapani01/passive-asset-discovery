@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -48,7 +49,7 @@ Flags:
 
 func main() {
 	addr := flag.String("addr", "127.0.0.1:8080", "address the web viewer listens on")
-	tshark := flag.String("tshark", "", "path to tshark (live mode only, found automatically if empty)")
+	tshark := flag.String("tshark", "", "path to tshark (live mode on Linux and macOS only, found automatically if empty)")
 	noWeb := flag.Bool("no-web", false, "capture file mode: print the JSON and exit without starting the viewer")
 	flag.Usage = usage
 	flag.Parse()
@@ -62,39 +63,62 @@ func main() {
 	tracker := analysis.NewTracker()
 	stop := func() {}
 
+	var status *capture.StatusTracker
+
 	if args[0] == "live" {
 		iface := capture.DefaultInterface()
 		if len(args) > 1 {
 			iface = args[1]
 		}
 		if iface == "" {
-			fatal("no default interface on this system, pass one (for example: passive-scan live wlan0). List them with: tshark -D")
+			fatal("no default interface on this system, pass one (for example: passive-scan live wlan0)")
 		}
 
-		tsharkBin, err := capture.FindTshark(*tshark)
-		if err != nil {
-			fatal(err.Error())
-		}
-		src, err := capture.NewLiveSource(tsharkBin, iface)
-		if err != nil {
-			fatal(err.Error())
+		status = capture.NewStatusTracker(iface)
+		var mu sync.Mutex
+		var src capture.PacketSource
+		closed := false
+		stop = func() {
+			mu.Lock()
+			defer mu.Unlock()
+			closed = true
+			if src != nil {
+				src.Close()
+			}
 		}
 
-		stop = func() { src.Close() }
-
+		// The viewer starts even if the capture cannot, so /status.json can
+		// say why (for example: permission required).
 		go func() {
-			err := tracker.Consume(src)
+			opened, err := capture.OpenLive(iface, *tshark, status)
+			if err != nil {
+				status.Fail(err, capture.IsPermission(err))
+				fmt.Fprintln(os.Stderr, "capture failed:", err)
+				return
+			}
+			mu.Lock()
+			src = opened
+			stopped := closed
+			mu.Unlock()
+			if stopped {
+				opened.Close()
+				return
+			}
+
+			fmt.Fprintf(os.Stderr, "Listening on %s (passive, nothing is sent)\n", iface)
+			err = tracker.Consume(opened)
 			msg := "capture stopped"
 			if err != nil {
+				status.Fail(err, capture.IsPermission(err))
 				msg += ": " + err.Error()
+			} else {
+				status.SetState(capture.StateStopped)
 			}
-			if diag := src.Diagnostics(); diag != "" {
-				msg += " (" + diag + ")"
+			if d, ok := opened.(interface{ Diagnostics() string }); ok && d.Diagnostics() != "" {
+				msg += " (" + d.Diagnostics() + ")"
 			}
 			fmt.Fprintln(os.Stderr, msg)
 		}()
-
-		fmt.Fprintf(os.Stderr, "Listening on %s (passive, nothing is sent)\n", iface)
 	} else {
 		src, err := capture.NewPCAPSource(args[0])
 		if err != nil {
@@ -126,6 +150,13 @@ func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/assets.json", func(w http.ResponseWriter, r *http.Request) {
 		writeResponse(w, tracker.Snapshot())
+	})
+	mux.HandleFunc("/status.json", func(w http.ResponseWriter, r *http.Request) {
+		if status == nil {
+			writeResponse(w, capture.Status{State: capture.StateStopped})
+			return
+		}
+		writeResponse(w, status.Snapshot())
 	})
 	mux.HandleFunc("/network.json", func(w http.ResponseWriter, r *http.Request) {
 		writeResponse(w, tracker.Network())
