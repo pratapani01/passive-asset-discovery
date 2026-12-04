@@ -110,8 +110,6 @@ func assetByMAC(t *testing.T, tracker *Tracker, mac string) (ip, deviceType stri
 // Case: a device moves to a new address. The earlier address is kept and the
 // later one is lost (guide section 5, WP4).
 func TestRegressionStaleIP(t *testing.T) {
-	knownBug(t, "WP4")
-
 	const mac = "02:11:22:33:44:55"
 	tracker := NewTracker()
 	tracker.Add(tcpPacket(t, timeZero, mac, "04:70:56:f8:63:87", "10.184.18.170", "10.184.18.1", 40000, 443, "x"))
@@ -129,8 +127,6 @@ func TestRegressionStaleIP(t *testing.T) {
 // Case: a public web server answers through the local router. The banner
 // belongs to the remote server, not to the router (guide section 4, WP4).
 func TestRegressionRoutedBannerDoesNotChangeGateway(t *testing.T) {
-	knownBug(t, "WP4")
-
 	const gateway = "02:aa:bb:cc:dd:01"
 	tracker := NewTracker()
 	tracker.Add(tcpPacket(t, timeZero, gateway, "02:11:22:33:44:55", "93.184.216.34", "192.168.1.50", 80, 40000,
@@ -250,5 +246,33 @@ func TestRegressionStoppedCaptureKeepsDevicesAndReportsError(t *testing.T) {
 	}
 	if got := len(tracker.Snapshot()); got != 1 {
 		t.Errorf("devices after the stop = %d, want 1", got)
+	}
+}
+
+// WP4: the address a device used earlier stays visible as history, and a
+// banner from a device on the local network is still used.
+func TestIPHistoryAndLocalBanner(t *testing.T) {
+	const mac = "02:11:22:33:44:55"
+	const router = "04:70:56:f8:63:87"
+	tracker := NewTracker()
+	tracker.Add(tcpPacket(t, timeZero, mac, router, "10.184.18.170", "10.184.18.1", 40000, 443, "x"))
+	tracker.Add(tcpPacket(t, timeZero.Add(time.Minute), mac, router, "10.184.18.185", "10.184.18.1", 40000, 443, "x"))
+	tracker.Add(tcpPacket(t, timeZero.Add(2*time.Minute), mac, router, "10.184.18.185", "10.184.18.1", 40001, 443, "x"))
+
+	var got Asset
+	for _, a := range tracker.Snapshot() {
+		if a.MAC == mac {
+			got = a
+		}
+	}
+	if got.IP != "10.184.18.185" || len(got.PreviousIPs) != 1 || got.PreviousIPs[0] != "10.184.18.170" {
+		t.Errorf("ip = %q, previous = %v, want 10.184.18.185 and [10.184.18.170]", got.IP, got.PreviousIPs)
+	}
+
+	cam := "02:99:99:99:99:99"
+	tracker.Add(tcpPacket(t, timeZero, cam, mac, "192.168.1.60", "192.168.1.50", 80, 40000,
+		"HTTP/1.1 200 OK\r\nServer: App-webs/\r\n\r\n"))
+	if _, typ, _ := assetByMAC(t, tracker, cam); typ != "ip_camera" {
+		t.Errorf("local banner type = %q, want ip_camera", typ)
 	}
 }
