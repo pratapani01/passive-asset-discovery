@@ -29,13 +29,23 @@ type device struct {
 	ssdpGuess string
 }
 
+// Per-device and per-tracker limits keep memory bounded on a long run or on a
+// link that shows an endless stream of new (for example random) MAC addresses.
+const (
+	maxEvidence       = 32
+	maxPorts          = 64
+	DefaultMaxDevices = 20000
+)
+
 func (d *device) addEvidence(ev string) {
 	for _, e := range d.evidence {
 		if e == ev {
 			return
 		}
 	}
-	d.evidence = append(d.evidence, ev)
+	if len(d.evidence) < maxEvidence {
+		d.evidence = append(d.evidence, ev)
+	}
 }
 
 const maxOldIPs = 8
@@ -100,6 +110,9 @@ type Tracker struct {
 	gatewayMAC string
 	mdnsData   *mdnsState
 	http       httpReassembler
+	maxDevices int    // 0 means DefaultMaxDevices
+	evicted    uint64 // devices dropped to stay inside the limit
+	latest     time.Time
 	frames     int    // packets handed to Add, so a clue can point to its frame
 	gatewayIP  string // from the DHCP router option
 	subnetMask net.IPMask
@@ -109,9 +122,42 @@ func NewTracker() *Tracker {
 	return &Tracker{devices: make(map[string]*device)}
 }
 
+// evict drops the least recently seen tenth of the devices. It is done in one
+// batch, so a flood of new addresses costs one sort per tenth, not one scan
+// per packet. The gateway and anything seen in the current packet stay.
+func (t *Tracker) evict() {
+	type item struct {
+		mac  string
+		seen time.Time
+	}
+	items := make([]item, 0, len(t.devices))
+	for mac, d := range t.devices {
+		if mac == t.gatewayMAC || !d.lastSeen.Before(t.latest) {
+			continue
+		}
+		items = append(items, item{mac, d.lastSeen})
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].seen.Before(items[j].seen) })
+	n := len(t.devices)/10 + 1
+	if n > len(items) {
+		n = len(items)
+	}
+	for _, it := range items[:n] {
+		delete(t.devices, it.mac)
+		t.evicted++
+	}
+}
+
 func (t *Tracker) entry(mac string, ts time.Time) *device {
 	d, ok := t.devices[mac]
 	if !ok {
+		limit := t.maxDevices
+		if limit <= 0 {
+			limit = DefaultMaxDevices
+		}
+		if len(t.devices) >= limit {
+			t.evict()
+		}
 		d = &device{firstSeen: ts, lastSeen: ts, ports: make(map[int]bool)}
 		t.devices[mac] = d
 	}
@@ -167,6 +213,9 @@ func (t *Tracker) Add(packet gopacket.Packet) {
 
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if ts.After(t.latest) {
+		t.latest = ts
+	}
 
 	if mac, ok := PublicSourceMAC(packet); ok {
 		t.gatewayMAC = mac
@@ -209,7 +258,9 @@ func (t *Tracker) Add(packet gopacket.Packet) {
 	if info.IP != "" {
 		d.setIP(info.IP)
 		if port, ok := OpenPortClue(packet); ok {
-			d.ports[port] = true
+			if len(d.ports) < maxPorts {
+				d.ports[port] = true
+			}
 		}
 	}
 
@@ -309,13 +360,14 @@ type NetworkInfo struct {
 	Gateway      string `json:"gateway"`
 	GatewayMAC   string `json:"gateway_mac"`
 	DeviceCount  int    `json:"device_count"`
+	Evicted      uint64 `json:"evicted_devices,omitempty"` // dropped to stay inside the device limit
 }
 
 func (t *Tracker) Network() NetworkInfo {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
-	info := NetworkInfo{GatewayMAC: t.gatewayMAC, DeviceCount: len(t.devices)}
+	info := NetworkInfo{GatewayMAC: t.gatewayMAC, DeviceCount: len(t.devices), Evicted: t.evicted}
 
 	gwIP := t.gatewayIP
 	if gw, ok := t.devices[t.gatewayMAC]; ok && gw.ip != "" {

@@ -158,7 +158,8 @@
         document.getElementById('network').textContent =
           'Subnet: ' + subnet +
           '  |  Gateway: ' + (n.gateway || 'detecting...') +
-          '  |  Devices: ' + n.device_count;
+          '  |  Devices: ' + n.device_count +
+          (n.evicted_devices ? '  |  Oldest devices dropped to stay inside the limit: ' + n.evicted_devices : '');
 
         const res = await fetch('/assets.json', {
           cache: 'no-store'
