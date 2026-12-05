@@ -268,6 +268,7 @@ source of packets can be added without changing the analysis code.
 - Native live capture has been tried on Windows 11 (build 26300) with Wi-Fi
   only. Frames are read after Windows has decrypted them; frames that are still
   encrypted, management frames and A-MSDU frames are counted as skipped.
+- Memory is bounded: at most 20000 devices (the least recently seen tenth is dropped when the limit is reached, the gateway is kept, and the viewer shows how many were dropped), 32 evidence entries and 64 open ports per device, 256 HTTP streams, 512 mDNS hosts.
 - Only Ethernet capture files are read. A file with another link type, or a pcapng file that mixes link types, is rejected with an error instead of looking like an empty network.
 - Linux and macOS live capture still go through `tshark` and are not tested.
 
