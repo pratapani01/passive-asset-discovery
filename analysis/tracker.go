@@ -16,6 +16,7 @@ import (
 
 type device struct {
 	ip        string
+	infra     *Infrastructure
 	ipv6      []string // IPv6 addresses proven for this MAC
 	oldIPs    []string // addresses this MAC used before ip, oldest first
 	firstSeen time.Time
@@ -97,6 +98,7 @@ type Tracker struct {
 	mu         sync.Mutex
 	devices    map[string]*device
 	gatewayMAC string
+	frames     int    // packets handed to Add, so a clue can point to its frame
 	gatewayIP  string // from the DHCP router option
 	subnetMask net.IPMask
 }
@@ -150,6 +152,11 @@ func (t *Tracker) Consume(src PacketReader) error {
 }
 
 func (t *Tracker) Add(packet gopacket.Packet) {
+	t.mu.Lock()
+	t.frames++
+	frame := t.frames
+	t.mu.Unlock()
+
 	info, ok := ExtractDevice(packet)
 	if !ok {
 		return
@@ -177,6 +184,16 @@ func (t *Tracker) Add(packet gopacket.Packet) {
 
 	d := t.entry(info.MAC, ts)
 	d.lastSeen = ts
+
+	if inf, ok := InfrastructureClue(packet); ok {
+		inf.Frame = frame
+		d.infra = &inf
+		d.addEvidence(inf.Protocol + " advertisement")
+		if d.hostname == "" && inf.SystemName != "" {
+			d.hostname = inf.SystemName
+			d.addEvidence(inf.Protocol + " system name")
+		}
+	}
 
 	for _, b := range IPv6Clues(packet) {
 		o := t.entry(b.MAC, ts)
@@ -271,17 +288,18 @@ func (t *Tracker) Snapshot() []Asset {
 		}
 
 		assets = append(assets, Asset{
-			IP:          d.ip,
-			IPv6:        append([]string(nil), d.ipv6...),
-			PreviousIPs: d.previousIPs(),
-			MAC:         mac,
-			Vendor:      vendor,
-			DeviceType:  deviceType,
-			Confidence:  confidence,
-			Hostname:    d.hostname,
-			Evidence:    evidence,
-			FirstSeen:   d.firstSeen.UTC().Format(time.RFC3339),
-			LastSeen:    d.lastSeen.UTC().Format(time.RFC3339),
+			IP:             d.ip,
+			IPv6:           append([]string(nil), d.ipv6...),
+			Infrastructure: d.infra,
+			PreviousIPs:    d.previousIPs(),
+			MAC:            mac,
+			Vendor:         vendor,
+			DeviceType:     deviceType,
+			Confidence:     confidence,
+			Hostname:       d.hostname,
+			Evidence:       evidence,
+			FirstSeen:      d.firstSeen.UTC().Format(time.RFC3339),
+			LastSeen:       d.lastSeen.UTC().Format(time.RFC3339),
 		})
 	}
 
