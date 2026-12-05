@@ -163,7 +163,10 @@
         assets.forEach(a => {
           const row = document.createElement('tr');
 
-          row.appendChild(cell(a.ip || '-'));
+          const addrs = [a.ip || '-'].concat(a.ipv6 || []);
+          const ipCell = cell(addrs.join('\n'));
+          ipCell.style.whiteSpace = 'pre-line';
+          row.appendChild(ipCell);
           row.appendChild(cell(a.mac));
           row.appendChild(cell(a.vendor || '-'));
           row.appendChild(cell(a.device_type));

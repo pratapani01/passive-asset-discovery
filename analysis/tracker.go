@@ -16,6 +16,7 @@ import (
 
 type device struct {
 	ip        string
+	ipv6      []string // IPv6 addresses proven for this MAC
 	oldIPs    []string // addresses this MAC used before ip, oldest first
 	firstSeen time.Time
 	lastSeen  time.Time
@@ -51,6 +52,19 @@ func (d *device) setIP(ip string) {
 		}
 	}
 	d.ip = ip
+}
+
+const maxIPv6 = 8
+
+func (d *device) addIPv6(ip string) {
+	for _, have := range d.ipv6 {
+		if have == ip {
+			return
+		}
+	}
+	if len(d.ipv6) < maxIPv6 {
+		d.ipv6 = append(d.ipv6, ip)
+	}
 }
 
 // previousIPs lists earlier addresses, without the current one or repeats.
@@ -164,6 +178,15 @@ func (t *Tracker) Add(packet gopacket.Packet) {
 	d := t.entry(info.MAC, ts)
 	d.lastSeen = ts
 
+	for _, b := range IPv6Clues(packet) {
+		o := t.entry(b.MAC, ts)
+		if b.MAC != info.MAC {
+			o.lastSeen = ts
+		}
+		o.addIPv6(b.IP)
+		o.addEvidence(b.Evidence)
+	}
+
 	if info.IP != "" {
 		d.setIP(info.IP)
 		if port, ok := OpenPortClue(packet); ok {
@@ -249,6 +272,7 @@ func (t *Tracker) Snapshot() []Asset {
 
 		assets = append(assets, Asset{
 			IP:          d.ip,
+			IPv6:        append([]string(nil), d.ipv6...),
 			PreviousIPs: d.previousIPs(),
 			MAC:         mac,
 			Vendor:      vendor,
