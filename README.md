@@ -21,6 +21,12 @@ web page that refreshes by itself.
 - Look up the vendor from the MAC address using the full IEEE OUI list, which is
   embedded in the binary (about 35,000 entries).
 - Recognise phones that use a random (private) MAC address, which have no vendor.
+- Read IPv6 link-local addresses and neighbour discovery (a global address is
+  only given to the MAC that neighbour discovery names), LLDP and CDP switch
+  announcements (management IP, host name, model, port, chassis and capabilities,
+  shown under `infrastructure`), DHCP ACK replies (client and router), mDNS
+  services tied to the host that owns the address, and HTTP `Server` headers
+  split over several TCP segments (bounded: 256 streams, 2 KiB each, 30 s).
 - Guess the device type from independent clues: vendor name, DHCP hostname,
   mDNS hostname and service announcements, HTTP `Server` banners, SSDP/UPnP
   announcements.

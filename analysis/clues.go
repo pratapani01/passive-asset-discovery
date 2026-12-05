@@ -42,26 +42,30 @@ func mdnsRecords(dns *layers.DNS) []layers.DNSResourceRecord {
 	return append(records, dns.Additionals...)
 }
 
-func HTTPBannerClue(packet gopacket.Packet) (string, string, bool) {
-	tcp, ok := packet.Layer(layers.LayerTypeTCP).(*layers.TCP)
-	if !ok || !bytes.HasPrefix(tcp.Payload, []byte("HTTP/")) {
-		return "", "", false
-	}
-
-	head := tcp.Payload
+// bannerFromHead reads the Server header from the start of an HTTP response.
+func bannerFromHead(head []byte) (string, string, bool) {
 	if len(head) > 2048 {
 		head = head[:2048]
 	}
 	if end := bytes.Index(head, []byte("\r\n\r\n")); end >= 0 {
 		head = head[:end]
 	}
-
 	if server, found := headerValues(head)["server"]; found {
 		if banner := cleanText([]byte(server), 80); banner != "" {
 			return banner, "http banner: " + banner, true
 		}
 	}
 	return "", "", false
+}
+
+// HTTPBannerClue reads the Server header of a response that fits in one
+// packet. The tracker uses httpReassembler for headers split over packets.
+func HTTPBannerClue(packet gopacket.Packet) (string, string, bool) {
+	tcp, ok := packet.Layer(layers.LayerTypeTCP).(*layers.TCP)
+	if !ok || !bytes.HasPrefix(tcp.Payload, []byte("HTTP/")) {
+		return "", "", false
+	}
+	return bannerFromHead(tcp.Payload)
 }
 
 func SSDPClue(packet gopacket.Packet) (string, string, bool) {

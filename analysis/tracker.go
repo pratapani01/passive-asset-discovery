@@ -99,6 +99,7 @@ type Tracker struct {
 	devices    map[string]*device
 	gatewayMAC string
 	mdnsData   *mdnsState
+	http       httpReassembler
 	frames     int    // packets handed to Add, so a clue can point to its frame
 	gatewayIP  string // from the DHCP router option
 	subnetMask net.IPMask
@@ -228,7 +229,7 @@ func (t *Tracker) Add(packet gopacket.Packet) {
 	}
 	// A banner from a public address was sent by a remote server and only
 	// relayed by this MAC (the router), so it says nothing about this device.
-	if banner, ev, ok := HTTPBannerClue(packet); ok && info.IP != "" {
+	if banner, ev, ok := t.http.feed(packet, ts); ok && info.IP != "" {
 		d.addEvidence(ev)
 		d.httpGuess = keepKnown(d.httpGuess, fingerprints.GuessTypeFromBanner(banner))
 	}
