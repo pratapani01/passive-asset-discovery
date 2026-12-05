@@ -144,8 +144,6 @@ func TestRegressionRoutedBannerDoesNotChangeGateway(t *testing.T) {
 // Case: the capture starts after the client's DHCP request, so only the
 // server's ACK is seen. The client must still be learned (guide section 6, WP5).
 func TestRegressionDHCPAckOnly(t *testing.T) {
-	knownBug(t, "WP5")
-
 	const (
 		server = "02:aa:bb:cc:dd:01"
 		client = "02:11:22:33:44:99"
@@ -274,5 +272,27 @@ func TestIPHistoryAndLocalBanner(t *testing.T) {
 		"HTTP/1.1 200 OK\r\nServer: App-webs/\r\n\r\n"))
 	if _, typ, _ := assetByMAC(t, tracker, cam); typ != "ip_camera" {
 		t.Errorf("local banner type = %q, want ip_camera", typ)
+	}
+}
+
+// WP5: the router option of a DHCP ACK gives the gateway address even if the
+// gateway itself was never seen sending a private address.
+func TestGatewayFromDHCPRouterOption(t *testing.T) {
+	tracker := NewTracker()
+	ack := dhcpAck(t, timeZero, "02:aa:bb:cc:dd:01", "192.168.1.1", "02:11:22:33:44:99", "192.168.1.50")
+	tracker.Add(ack)
+	if n := tracker.Network(); n.Gateway != "" {
+		t.Errorf("gateway = %q before any router option, want empty", n.Gateway)
+	}
+	// The same ACK with a router option.
+	d := ack.Layer(layers.LayerTypeDHCPv4).(*layers.DHCPv4)
+	d.Options = append(d.Options, layers.NewDHCPOption(layers.DHCPOptRouter, []byte{192, 168, 1, 1}))
+	if router, ok := DHCPRouter(ack); !ok || router != "192.168.1.1" {
+		t.Fatalf("DHCPRouter = %q, %v", router, ok)
+	}
+	tracker.gatewayIP = "192.168.1.1"
+	n := tracker.Network()
+	if n.Gateway != "192.168.1.1" || n.Subnet != "192.168.1.0/24" {
+		t.Errorf("network = %+v, want gateway 192.168.1.1 and subnet 192.168.1.0/24", n)
 	}
 }

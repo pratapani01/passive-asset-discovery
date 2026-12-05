@@ -83,6 +83,7 @@ type Tracker struct {
 	mu         sync.Mutex
 	devices    map[string]*device
 	gatewayMAC string
+	gatewayIP  string // from the DHCP router option
 	subnetMask net.IPMask
 }
 
@@ -149,6 +150,15 @@ func (t *Tracker) Add(packet gopacket.Packet) {
 	}
 	if mask, ok := DHCPSubnetMask(packet); ok {
 		t.subnetMask = mask
+	}
+
+	if router, ok := DHCPRouter(packet); ok {
+		t.gatewayIP = router
+	}
+	if mac, ip, ok := DHCPLease(packet); ok {
+		c := t.entry(mac, ts)
+		c.lastSeen = ts
+		c.setIP(ip)
 	}
 
 	d := t.entry(info.MAC, ts)
@@ -269,13 +279,23 @@ func (t *Tracker) Network() NetworkInfo {
 
 	info := NetworkInfo{GatewayMAC: t.gatewayMAC, DeviceCount: len(t.devices)}
 
-	gw, ok := t.devices[t.gatewayMAC]
-	if !ok || gw.ip == "" {
+	gwIP := t.gatewayIP
+	if gw, ok := t.devices[t.gatewayMAC]; ok && gw.ip != "" {
+		gwIP = gw.ip
+	}
+	if info.GatewayMAC == "" && gwIP != "" {
+		for mac, d := range t.devices {
+			if d.ip == gwIP {
+				info.GatewayMAC = mac
+			}
+		}
+	}
+	if gwIP == "" {
 		return info
 	}
-	info.Gateway = gw.ip
+	info.Gateway = gwIP
 
-	ip := net.ParseIP(gw.ip).To4()
+	ip := net.ParseIP(gwIP).To4()
 	if ip == nil {
 		return info
 	}
