@@ -80,3 +80,17 @@ func TestDot11Skipped(t *testing.T) {
 		}
 	}
 }
+
+// FuzzDot11ToEthernet: any bytes must give an error or a valid Ethernet frame,
+// never a panic. Run with:
+//
+//	go test ./capture -run xxx -fuzz FuzzDot11ToEthernet -fuzztime 30s
+func FuzzDot11ToEthernet(f *testing.F) {
+	f.Add(build(0x88, 0x01, macB, macA, macC, nil, []byte{0, 0}, snapIP))
+	f.Add([]byte{0x08, 0x03})
+	f.Fuzz(func(t *testing.T, data []byte) {
+		if eth, err := Dot11ToEthernet(data); err == nil && len(eth) < 14 {
+			t.Fatalf("converted frame is %d bytes", len(eth))
+		}
+	})
+}

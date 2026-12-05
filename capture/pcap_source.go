@@ -3,6 +3,7 @@ package capture
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 
@@ -17,6 +18,11 @@ type linkReader interface {
 	gopacket.PacketDataSource
 	LinkType() layers.LinkType
 }
+
+// ErrUnsupportedLinkType is returned for capture files that do not carry
+// Ethernet frames. The analysis reads Ethernet only, so such a file would
+// otherwise look like an empty network.
+var ErrUnsupportedLinkType = errors.New("unsupported link type")
 
 type PCAPSource struct {
 	file   *os.File
@@ -38,13 +44,22 @@ func NewPCAPSource(path string) (*PCAPSource, error) {
 
 	var reader linkReader
 	if bytes.Equal(magic, pcapngMagic) {
-		reader, err = pcapgo.NewNgReader(buffered, pcapgo.DefaultNgReaderOptions)
+		// By default the reader silently skips packets whose link type differs
+		// from the first interface. Report them instead.
+		opts := pcapgo.DefaultNgReaderOptions
+		opts.ErrorOnMismatchingLinkType = true
+		reader, err = pcapgo.NewNgReader(buffered, opts)
 	} else {
 		reader, err = pcapgo.NewReader(buffered)
 	}
 	if err != nil {
 		f.Close()
 		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+
+	if lt := reader.LinkType(); lt != layers.LinkTypeEthernet {
+		f.Close()
+		return nil, fmt.Errorf("%s: %w: %v, only Ethernet is supported", path, ErrUnsupportedLinkType, lt)
 	}
 
 	source := gopacket.NewPacketSource(reader, reader.LinkType())
@@ -54,7 +69,11 @@ func NewPCAPSource(path string) (*PCAPSource, error) {
 }
 
 func (p *PCAPSource) Next() (gopacket.Packet, error) {
-	return p.source.NextPacket()
+	packet, err := p.source.NextPacket()
+	if errors.Is(err, pcapgo.ErrNgLinkTypeMismatch) {
+		return nil, fmt.Errorf("%w: the file mixes link types, only Ethernet is supported", ErrUnsupportedLinkType)
+	}
+	return packet, err
 }
 
 func (p *PCAPSource) Close() error {
