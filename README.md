@@ -95,6 +95,7 @@ passive-scan [flags] live [interface]
 | --- | --- | --- |
 | `-addr` | `127.0.0.1:8080` | Address the web viewer listens on. The default is reachable from this computer only. Use `:8080` to share it on the local network. |
 | `-tshark` | found automatically | Path to `tshark`, for live mode on Linux and macOS only. It is looked up on `PATH` and in the default Wireshark install folders. |
+| `-allow-partial` | off | In file mode, a file that ends early or cannot be read to the end makes the tool fail with a non-zero exit code. With this flag it keeps the devices read so far, prints a warning, and the viewer shows the result as partial. |
 | `-no-web` | off | In file mode, print the JSON and exit. |
 
 ## Web viewer and endpoints
@@ -267,6 +268,7 @@ source of packets can be added without changing the analysis code.
 - Native live capture has been tried on Windows 11 (build 26300) with Wi-Fi
   only. Frames are read after Windows has decrypted them; frames that are still
   encrypted, management frames and A-MSDU frames are counted as skipped.
+- Only Ethernet capture files are read. A file with another link type, or a pcapng file that mixes link types, is rejected with an error instead of looking like an empty network.
 - Linux and macOS live capture still go through `tshark` and are not tested.
 
 ## Possible next steps

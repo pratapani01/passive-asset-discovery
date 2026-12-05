@@ -69,16 +69,25 @@ func matchByMAC(specs [][]byte, mac net.HardwareAddr) []int {
 	return hits
 }
 
-// countingSource reports every packet of a wrapped source to a StatusTracker.
+// countingSource reports every packet of a wrapped source to a StatusTracker,
+// including the ones the decoder could not read.
 type countingSource struct {
 	PacketSource
 	st *StatusTracker
+}
+
+// NewCountingSource wraps src so its packets are counted in st.
+func NewCountingSource(src PacketSource, st *StatusTracker) PacketSource {
+	return countingSource{PacketSource: src, st: st}
 }
 
 func (c countingSource) Next() (gopacket.Packet, error) {
 	p, err := c.PacketSource.Next()
 	if err == nil {
 		c.st.Packet()
+		if p.ErrorLayer() != nil {
+			c.st.Undecodable()
+		}
 	}
 	return p, err
 }

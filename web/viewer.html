@@ -56,7 +56,7 @@
     #capture.idle { border-left: 6px solid orange; }
     #capture.starting { border-left: 6px solid gray; }
     #capture.stopped { border-left: 6px solid gray; }
-    #capture.failed, #capture.permission_required { border-left: 6px solid #b00020; }
+    #capture.failed, #capture.permission_required, #capture.partial { border-left: 6px solid #b00020; }
 
     #network {
       font-weight: bold;
@@ -108,7 +108,8 @@
       idle: 'Capture is running but no packets arrived for 10 seconds',
       stopped: 'Not capturing (capture file or stopped)',
       failed: 'Capture failed',
-      permission_required: 'Permission required'
+      permission_required: 'Permission required',
+      partial: 'Partial result: the capture file ended early'
     };
 
     async function showCapture() {
@@ -116,12 +117,20 @@
       try {
         const s = await (await fetch('/status.json', { cache: 'no-store' })).json();
         el.className = s.state;
-        let text = (stateText[s.state] || s.state) +
-          (s.interface ? ' on ' + s.interface : '');
+        let text;
+        if (s.source === 'file') {
+          text = 'Recorded capture file ' + (s.file || '') + ', not live data' +
+            (s.state === 'partial' ? ' (partial: the file ended early)' : '') +
+            '  |  packets: ' + s.packets + '  |  undecodable: ' + s.undecodable;
+        } else {
+          text = (stateText[s.state] || s.state) +
+            (s.interface ? ' on ' + s.interface : '');
+        }
         if (s.state === 'running' || s.state === 'idle') {
           text += '  |  packets: ' + s.packets +
             '  |  skipped: ' + s.skipped +
-            '  |  dropped: ' + s.dropped;
+            '  |  dropped: ' + s.dropped +
+            '  |  undecodable: ' + s.undecodable;
         }
         if (s.error) text += '  |  ' + s.error;
         el.textContent = text;

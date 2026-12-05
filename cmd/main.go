@@ -51,6 +51,7 @@ Flags:
 func main() {
 	addr := flag.String("addr", "127.0.0.1:8080", "address the web viewer listens on")
 	tshark := flag.String("tshark", "", "path to tshark (live mode on Linux and macOS only, found automatically if empty)")
+	allowPartial := flag.Bool("allow-partial", false, "capture file mode: keep going with the devices read so far when the file ends early (default is to fail)")
 	noWeb := flag.Bool("no-web", false, "capture file mode: print the JSON and exit without starting the viewer")
 	flag.Usage = usage
 	flag.Parse()
@@ -128,14 +129,20 @@ func main() {
 			fmt.Fprintln(os.Stderr, msg)
 		}()
 	} else {
-		src, err := capture.NewPCAPSource(args[0])
+		pcap, err := capture.NewPCAPSource(args[0])
 		if err != nil {
 			fatal(err.Error())
 		}
+		status = capture.NewFileStatus(args[0])
+		src := capture.NewCountingSource(pcap, status)
 		err = tracker.Consume(src)
 		src.Close()
 		if err != nil {
-			fmt.Fprintln(os.Stderr, "warning: capture ended early:", err)
+			if !*allowPartial {
+				fatal(fmt.Sprintf("capture file ended early or could not be read: %v (use -allow-partial to keep the devices read so far)", err))
+			}
+			status.Partial(err)
+			fmt.Fprintln(os.Stderr, "warning: partial result, capture ended early:", err)
 		}
 
 		if err := encodeJSON(os.Stdout, tracker.Snapshot()); err != nil {

@@ -1,6 +1,7 @@
 package capture
 
 import (
+	"path/filepath"
 	"sync"
 	"time"
 )
@@ -15,6 +16,7 @@ const (
 	StateStopped            State = "stopped"
 	StateFailed             State = "failed"
 	StatePermissionRequired State = "permission_required"
+	StatePartial            State = "partial" // a recorded file that ended early
 )
 
 // idleAfter is how long a running capture may stay silent before it is
@@ -23,14 +25,17 @@ const idleAfter = 10 * time.Second
 
 // Status is the JSON served at /status.json.
 type Status struct {
-	State     State  `json:"state"`
-	Interface string `json:"interface,omitempty"`
-	Packets   uint64 `json:"packets"` // frames handed to the analysis
-	Skipped   uint64 `json:"skipped"` // frames seen but not usable (management, encrypted, ...)
-	Dropped   uint64 `json:"dropped"` // frames lost because the analysis fell behind
-	Error     string `json:"error,omitempty"`
-	Since     string `json:"since,omitempty"`
-	LastSeen  string `json:"last_packet,omitempty"`
+	State       State  `json:"state"`
+	Source      string `json:"source"`              // "live" or "file"
+	Interface   string `json:"interface,omitempty"` // live mode
+	File        string `json:"file,omitempty"`      // file mode, base name only
+	Packets     uint64 `json:"packets"`             // frames handed to the analysis
+	Skipped     uint64 `json:"skipped"`             // frames seen but not usable (management, encrypted, ...)
+	Dropped     uint64 `json:"dropped"`             // frames lost because the analysis fell behind
+	Undecodable uint64 `json:"undecodable"`         // frames the decoder could not read
+	Error       string `json:"error,omitempty"`
+	Since       string `json:"since,omitempty"`
+	LastSeen    string `json:"last_packet,omitempty"`
 }
 
 // StatusTracker is safe for concurrent use by the capture callback and the
@@ -45,9 +50,32 @@ type StatusTracker struct {
 
 func NewStatusTracker(iface string) *StatusTracker {
 	t := &StatusTracker{now: time.Now}
-	t.s = Status{State: StateStarting, Interface: iface}
+	t.s = Status{State: StateStarting, Source: "live", Interface: iface}
 	t.since = t.now()
 	return t
+}
+
+// NewFileStatus is the status of a recorded capture file. It starts stopped:
+// a file is never live data.
+func NewFileStatus(path string) *StatusTracker {
+	t := &StatusTracker{now: time.Now}
+	t.s = Status{State: StateStopped, Source: "file", File: filepath.Base(path)}
+	t.since = t.now()
+	return t
+}
+
+// Partial marks a file that ended early or could not be read to the end.
+func (t *StatusTracker) Partial(err error) {
+	t.SetState(StatePartial)
+	t.mu.Lock()
+	t.s.Error = err.Error()
+	t.mu.Unlock()
+}
+
+func (t *StatusTracker) Undecodable() {
+	t.mu.Lock()
+	t.s.Undecodable++
+	t.mu.Unlock()
 }
 
 func (t *StatusTracker) SetState(s State) {
@@ -57,7 +85,7 @@ func (t *StatusTracker) SetState(s State) {
 		t.s.State = s
 		t.since = t.now()
 	}
-	if s != StateFailed && s != StatePermissionRequired {
+	if s != StateFailed && s != StatePermissionRequired && s != StatePartial {
 		t.s.Error = ""
 	}
 }

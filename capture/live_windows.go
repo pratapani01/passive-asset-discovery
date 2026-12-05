@@ -378,7 +378,11 @@ func OpenLive(iface, _ string, st *StatusTracker) (PacketSource, error) {
 
 func (l *winLive) packet(f rawFrame) gopacket.Packet {
 	l.st.Packet()
-	return newEthernetPacket(f.data, f.ts)
+	p := newEthernetPacket(f.data, f.ts)
+	if p.ErrorLayer() != nil {
+		l.st.Undecodable()
+	}
+	return p
 }
 
 // Next blocks until a frame arrives or the capture ends. It returns io.EOF
