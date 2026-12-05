@@ -133,3 +133,36 @@ func DHCPSubnetMask(packet gopacket.Packet) (net.IPMask, bool) {
 	}
 	return mask, true
 }
+
+// DHCPLease reads a DHCP ACK: the client's hardware address and the address it
+// was given. It lets the tool learn a client even when the capture started
+// after the client's own request.
+func DHCPLease(packet gopacket.Packet) (string, string, bool) {
+	dhcp, ok := dhcpMessage(packet, layers.DHCPOpReply)
+	if !ok {
+		return "", "", false
+	}
+	kind, found := dhcpOption(dhcp, layers.DHCPOptMessageType)
+	if !found || len(kind) != 1 || layers.DHCPMsgType(kind[0]) != layers.DHCPMsgTypeAck {
+		return "", "", false
+	}
+	mac := dhcp.ClientHWAddr
+	ip := dhcp.YourClientIP
+	if len(ip) != 4 || !validSenderMAC(mac) || !ip.IsPrivate() {
+		return "", "", false
+	}
+	return mac.String(), ip.String(), true
+}
+
+// DHCPRouter reads the default router the DHCP server hands out (option 3).
+func DHCPRouter(packet gopacket.Packet) (string, bool) {
+	dhcp, ok := dhcpMessage(packet, layers.DHCPOpReply)
+	if !ok {
+		return "", false
+	}
+	data, found := dhcpOption(dhcp, layers.DHCPOptRouter)
+	if !found || len(data) < 4 || !net.IP(data[:4]).IsPrivate() {
+		return "", false
+	}
+	return net.IP(data[:4]).String(), true
+}
