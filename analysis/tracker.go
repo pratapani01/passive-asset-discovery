@@ -98,6 +98,7 @@ type Tracker struct {
 	mu         sync.Mutex
 	devices    map[string]*device
 	gatewayMAC string
+	mdnsData   *mdnsState
 	frames     int    // packets handed to Add, so a clue can point to its frame
 	gatewayIP  string // from the DHCP router option
 	subnetMask net.IPMask
@@ -222,14 +223,8 @@ func (t *Tracker) Add(packet gopacket.Packet) {
 		d.hostname = name
 		d.addEvidence(ev)
 	}
-	if name, ok := MDNSHostname(packet); ok && d.hostname == "" {
-		d.hostname = name
-		d.addEvidence("mdns hostname")
-	}
-
-	if guess, ev, ok := MDNSClue(packet); ok {
-		d.addEvidence(ev)
-		d.mdnsGuess = keepKnown(d.mdnsGuess, guess)
+	if facts, ok := MDNSFactsFrom(packet); ok {
+		t.applyMDNS(packet, info.MAC, facts)
 	}
 	// A banner from a public address was sent by a remote server and only
 	// relayed by this MAC (the router), so it says nothing about this device.

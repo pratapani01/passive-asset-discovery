@@ -42,49 +42,6 @@ func mdnsRecords(dns *layers.DNS) []layers.DNSResourceRecord {
 	return append(records, dns.Additionals...)
 }
 
-func MDNSClue(packet gopacket.Packet) (string, string, bool) {
-	dns, ok := parseMDNSResponse(packet)
-	if !ok {
-		return "", "", false
-	}
-
-	var names []string
-	for _, rr := range mdnsRecords(dns) {
-		names = append(names, string(rr.Name))
-		if rr.Type == layers.DNSTypePTR {
-			names = append(names, string(rr.PTR))
-		}
-	}
-
-	deviceType, service, found := fingerprints.MatchMDNSService(names)
-	if !found {
-		return "", "", false
-	}
-	return deviceType, "mdns " + service, true
-}
-
-func MDNSHostname(packet gopacket.Packet) (string, bool) {
-	dns, ok := parseMDNSResponse(packet)
-	if !ok {
-		return "", false
-	}
-
-	for _, rr := range mdnsRecords(dns) {
-		if rr.Type != layers.DNSTypeA && rr.Type != layers.DNSTypeAAAA {
-			continue
-		}
-
-		host, found := strings.CutSuffix(string(rr.Name), ".local")
-		if !found || strings.HasPrefix(host, "_") || strings.Contains(host, ".") {
-			continue
-		}
-		if name := cleanText([]byte(host), 64); name != "" {
-			return name, true
-		}
-	}
-	return "", false
-}
-
 func HTTPBannerClue(packet gopacket.Packet) (string, string, bool) {
 	tcp, ok := packet.Layer(layers.LayerTypeTCP).(*layers.TCP)
 	if !ok || !bytes.HasPrefix(tcp.Payload, []byte("HTTP/")) {
