@@ -154,3 +154,20 @@ func TestHasWordRespectsBoundaries(t *testing.T) {
 		t.Error("linksys should match after a hyphen")
 	}
 }
+
+func TestVendorClass(t *testing.T) {
+	cases := map[string]string{
+		"Hangzhou Hikvision Digital Technology Co.,Ltd.": "ip_camera",
+		"Brother Industries, Ltd.":                       "printer",
+		"D-Link Corporation":                             "unknown", // sells routers, switches, cameras
+		"TP-Link Corporation Limited":                    "unknown",
+		"Canon Inc.":                                     "unknown", // cameras and printers
+		"Apple, Inc.":                                    "unknown",
+		"":                                               "unknown",
+	}
+	for vendor, want := range cases {
+		if got := VendorClass(vendor); got != want {
+			t.Errorf("VendorClass(%q) = %q, want %q", vendor, got, want)
+		}
+	}
+}

@@ -155,7 +155,9 @@ func (t *Tracker) attachService(svc MDNSService, d *device) {
 		label = "mdns service"
 	}
 	d.addEvidence(label)
-	d.mdnsGuess = keepKnown(d.mdnsGuess, svc.Guess)
+	if known(svc.Guess) {
+		d.mdnsGuess, d.mdnsClaim = svc.Guess, label
+	}
 }
 
 // applyMDNS links host names and services to devices. The caller holds t.mu.

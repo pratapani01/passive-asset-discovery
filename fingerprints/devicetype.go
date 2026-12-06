@@ -126,3 +126,20 @@ func MatchSSDP(text string) (string, string, bool) {
 	}
 	return "", "", false
 }
+
+// vendorClassRules lists vendors whose products are almost all one kind of
+// device, so the vendor name alone identifies a class. Vendors that sell many
+// kinds (router, switch, access point, camera, phone) are not here, because
+// their name says nothing about what a given device is. Canon is left out
+// because it makes cameras as well as printers.
+var vendorClassRules = []typeRule{
+	{"ip_camera", []string{"hikvision", "dahua", "reolink", "amcrest", "foscam", "vivotek"}},
+	{"printer", []string{"epson", "brother", "lexmark", "kyocera", "ricoh", "xerox"}},
+}
+
+// VendorClass returns a device type only when the vendor makes essentially one
+// kind of device; otherwise "unknown". GuessTypeFromVendor is the older, looser
+// guess used by /assets.json.
+func VendorClass(vendor string) string {
+	return matchWords(vendorClassRules, vendor)
+}

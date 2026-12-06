@@ -35,6 +35,9 @@ type device struct {
 	mdnsGuess   string
 	httpGuess   string
 	ssdpGuess   string
+	mdnsClaim   string // evidence text of the clue behind each guess
+	httpClaim   string
+	ssdpClaim   string
 }
 
 // Per-device and per-tracker limits keep memory bounded on a long run or on a
@@ -333,11 +336,15 @@ func (t *Tracker) Add(packet gopacket.Packet) {
 	// relayed by this MAC (the router), so it says nothing about this device.
 	if banner, ev, ok := t.http.feed(packet, ts, t.cur.Iface+"/"+t.cur.VLAN.String()); ok && info.IP != "" {
 		d.addEvidence(ev)
-		d.httpGuess = keepKnown(d.httpGuess, fingerprints.GuessTypeFromBanner(banner))
+		if g := fingerprints.GuessTypeFromBanner(banner); known(g) {
+			d.httpGuess, d.httpClaim = g, ev
+		}
 	}
 	if guess, ev, ok := SSDPClue(packet); ok {
 		d.addEvidence(ev)
-		d.ssdpGuess = keepKnown(d.ssdpGuess, guess)
+		if known(guess) {
+			d.ssdpGuess, d.ssdpClaim = guess, ev
+		}
 	}
 }
 
@@ -396,10 +403,15 @@ func (t *Tracker) build() []record {
 			derived("private (random) mac")
 		}
 
+		isGateway := false
 		if n := t.nets[key.scopeKey]; n != nil && n.gatewayMAC != "" && mac == n.gatewayMAC {
+			isGateway = true
 			derived("default gateway")
 			deviceType, confidence = combine(deviceType, confidence, "router")
 		}
+		// /v2 decides the category from attributed protocol evidence; the
+		// vendor name alone never does. /assets.json keeps the older logic.
+		v2Type, v2Confidence, basis, note := classify(d, vendor, isGateway)
 
 		// /assets.json keeps its old shape: a requested address still shows as
 		// the address when nothing better is known.
@@ -441,8 +453,10 @@ func (t *Tracker) build() []record {
 				},
 				Vendor:         vendor,
 				Hostname:       d.hostname,
-				DeviceType:     deviceType,
-				Confidence:     confidence,
+				DeviceType:     v2Type,
+				Confidence:     v2Confidence,
+				TypeBasis:      basis,
+				TypeNote:       note,
 				Evidence:       evidence,
 				Infrastructure: d.infra,
 				FirstSeen:      first,

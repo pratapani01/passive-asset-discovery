@@ -17,6 +17,12 @@ func tlv(kind int, value []byte) []byte {
 // Synthetic LLDP frame in the shape a switch sends: the chassis ID is a
 // different MAC from the port MAC that sends the frame.
 func lldpFrame(t *testing.T, srcMAC string, malformed bool) gopacket.Packet {
+	return lldpFrameCaps(t, srcMAC, 0x0014, 0x0004, malformed)
+}
+
+// lldpFrameCaps announces the given system capabilities (LLDP bits: 0x04
+// bridge, 0x08 WLAN access point, 0x10 router) and the enabled subset.
+func lldpFrameCaps(t *testing.T, srcMAC string, supported, enabled uint16, malformed bool) gopacket.Packet {
 	t.Helper()
 	frame := append([]byte{0x01, 0x80, 0xc2, 0x00, 0x00, 0x0e}, mustMAC(t, srcMAC)...)
 	frame = append(frame, 0x88, 0xcc)
@@ -28,8 +34,7 @@ func lldpFrame(t *testing.T, srcMAC string, malformed bool) gopacket.Packet {
 	body = append(body, tlv(4, []byte("uplink to core"))...)
 	body = append(body, tlv(5, []byte("SW-LAB-01"))...)
 	body = append(body, tlv(6, []byte("lab switch"))...)
-	// supported: bridge+router (0x0014), enabled: bridge (0x0004)
-	body = append(body, tlv(7, []byte{0x00, 0x14, 0x00, 0x04})...)
+	body = append(body, tlv(7, []byte{byte(supported >> 8), byte(supported), byte(enabled >> 8), byte(enabled)})...)
 	mgmt := []byte{5, 1, 10, 184, 10, 20, 2, 0, 0, 0, 1, 0}
 	body = append(body, tlv(8, mgmt)...)
 	if malformed {

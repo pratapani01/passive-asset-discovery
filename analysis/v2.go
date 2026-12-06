@@ -22,6 +22,8 @@ type DeviceV2 struct {
 	Hostname       string          `json:"hostname,omitempty"`
 	DeviceType     string          `json:"device_type"`
 	Confidence     string          `json:"confidence"`
+	TypeBasis      []TypeBasis     `json:"type_basis,omitempty"` // the evidence behind device_type
+	TypeNote       string          `json:"type_note,omitempty"`
 	Evidence       []EvidenceV2    `json:"evidence"`
 	Infrastructure *Infrastructure `json:"infrastructure,omitempty"`
 	FirstSeen      string          `json:"first_seen"`
