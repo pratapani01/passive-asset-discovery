@@ -14,9 +14,10 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/google/gopacket"
+
 	"passive-asset-discovery/analysis"
 	"passive-asset-discovery/capture"
-	"passive-asset-discovery/web"
 )
 
 func encodeJSON(w io.Writer, v any) error {
@@ -84,6 +85,10 @@ func main() {
 		}
 
 		status = capture.NewStatusTracker(iface)
+		// A live capture is one interface. Whether VLAN tags are visible
+		// depends on the platform: the Windows Wi-Fi capture delivers frames
+		// without them, so the VLAN is reported as unknown.
+		tracker.SetCapture(func(gopacket.Packet) string { return "live:" + iface }, capture.LiveShowsVLANTags)
 		var mu sync.Mutex
 		var src capture.PacketSource
 		closed := false
@@ -134,6 +139,11 @@ func main() {
 			fatal(err.Error())
 		}
 		status = capture.NewFileStatus(args[0])
+		// A recorded file shows the frames as they were captured, tags included.
+		// pcapng files name their interfaces by index within the file.
+		tracker.SetCapture(func(p gopacket.Packet) string {
+			return fmt.Sprintf("file:if%d", p.Metadata().InterfaceIndex)
+		}, true)
 		src := capture.NewCountingSource(pcap, status)
 		err = tracker.Consume(src)
 		src.Close()
@@ -161,28 +171,7 @@ func main() {
 		os.Exit(0)
 	}()
 
-	files := http.FileServer(http.FS(web.Files))
-	mux := http.NewServeMux()
-	mux.HandleFunc("/assets.json", func(w http.ResponseWriter, r *http.Request) {
-		writeResponse(w, tracker.Snapshot())
-	})
-	mux.HandleFunc("/status.json", func(w http.ResponseWriter, r *http.Request) {
-		if status == nil {
-			writeResponse(w, capture.Status{State: capture.StateStopped})
-			return
-		}
-		writeResponse(w, status.Snapshot())
-	})
-	mux.HandleFunc("/network.json", func(w http.ResponseWriter, r *http.Request) {
-		writeResponse(w, tracker.Network())
-	})
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/" {
-			http.Redirect(w, r, "/viewer.html", http.StatusFound)
-			return
-		}
-		files.ServeHTTP(w, r)
-	})
+	mux := newMux(tracker, status)
 
 	shown := *addr
 	if strings.HasPrefix(shown, ":") {

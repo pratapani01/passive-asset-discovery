@@ -98,3 +98,9 @@ func (c countingSource) Diagnostics() string {
 	}
 	return ""
 }
+
+// LiveShowsVLANTags says whether the live capture on this platform delivers
+// frames with their 802.1Q tag. The Windows Wi-Fi capture does not, so the
+// VLAN of a live frame there is unknown, not untagged. The tshark path
+// (Linux and macOS) is legacy and unverified, so it is treated the same way.
+const LiveShowsVLANTags = false

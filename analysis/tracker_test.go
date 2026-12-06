@@ -109,7 +109,7 @@ func TestCombine(t *testing.T) {
 
 func TestGatewayAndPrivateMAC(t *testing.T) {
 	tracker := NewTracker()
-	tracker.gatewayMAC = "04:70:56:f8:63:87"
+	tracker.net().gatewayMAC = "04:70:56:f8:63:87"
 
 	tracker.entry("04:70:56:f8:63:87", timeZero).setIP("192.168.29.1")
 	tracker.entry("02:11:22:33:44:55", timeZero).setIP("192.168.29.50")
@@ -126,7 +126,7 @@ func TestGatewayAndPrivateMAC(t *testing.T) {
 		t.Errorf("random MAC device = %q", got)
 	}
 
-	tracker.gatewayMAC = "02:11:22:33:44:55"
+	tracker.net().gatewayMAC = "02:11:22:33:44:55"
 	for _, a := range tracker.Snapshot() {
 		if a.MAC == "02:11:22:33:44:55" && (a.DeviceType != "router" || a.Confidence != "medium") {
 			t.Errorf("gateway with no other clue should be router/medium, got %s/%s", a.DeviceType, a.Confidence)
@@ -168,8 +168,8 @@ func TestNetworkSubnet(t *testing.T) {
 
 	for _, c := range cases {
 		tracker := NewTracker()
-		tracker.gatewayMAC = "04:70:56:f8:63:87"
-		tracker.subnetMask = c.mask
+		tracker.net().gatewayMAC = "04:70:56:f8:63:87"
+		tracker.net().mask = c.mask
 		tracker.entry("04:70:56:f8:63:87", timeZero).setIP(c.gatewayIP)
 
 		info := tracker.Network()

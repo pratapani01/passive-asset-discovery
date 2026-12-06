@@ -14,19 +14,27 @@ import (
 	"passive-asset-discovery/fingerprints"
 )
 
+type evidenceItem struct {
+	claim string
+	frame int // packet number in the input, 0 if not tied to one packet
+}
+
 type device struct {
-	ip        string
-	infra     *Infrastructure
-	ipv6      []string // IPv6 addresses proven for this MAC
-	oldIPs    []string // addresses this MAC used before ip, oldest first
-	firstSeen time.Time
-	lastSeen  time.Time
-	hostname  string
-	evidence  []string
-	ports     map[int]bool
-	mdnsGuess string
-	httpGuess string
-	ssdpGuess string
+	key         devKey
+	frame       int    // packet being processed, so evidence can point to it
+	ip          string // current address, confirmed by the device's own traffic
+	tentativeIP string // requested (for example in a DHCP request) but not confirmed
+	infra       *Infrastructure
+	ipv6        []string // IPv6 addresses proven for this MAC
+	oldIPs      []string // addresses this MAC used before ip, oldest first
+	firstSeen   time.Time
+	lastSeen    time.Time
+	hostname    string
+	evidence    []evidenceItem
+	ports       map[int]bool
+	mdnsGuess   string
+	httpGuess   string
+	ssdpGuess   string
 }
 
 // Per-device and per-tracker limits keep memory bounded on a long run or on a
@@ -39,12 +47,20 @@ const (
 
 func (d *device) addEvidence(ev string) {
 	for _, e := range d.evidence {
-		if e == ev {
+		if e.claim == ev {
 			return
 		}
 	}
 	if len(d.evidence) < maxEvidence {
-		d.evidence = append(d.evidence, ev)
+		d.evidence = append(d.evidence, evidenceItem{claim: ev, frame: d.frame})
+	}
+}
+
+// setTentative records an address the device asked for but has not been seen
+// using. It never replaces the current address.
+func (d *device) setTentative(ip string) {
+	if ip != d.ip {
+		d.tentativeIP = ip
 	}
 }
 
@@ -53,6 +69,9 @@ const maxOldIPs = 8
 // setIP records the address the device is using now. Packets arrive in time
 // order, so the latest one wins; the address it replaces goes to the history.
 func (d *device) setIP(ip string) {
+	if ip == d.tentativeIP {
+		d.tentativeIP = ""
+	}
 	if ip == d.ip {
 		return
 	}
@@ -104,38 +123,66 @@ type PacketReader interface {
 	Next() (gopacket.Packet, error)
 }
 
-type Tracker struct {
-	mu         sync.Mutex
-	devices    map[string]*device
+// netState is what is known about one network: a capture interface and VLAN.
+type netState struct {
 	gatewayMAC string
-	mdnsData   *mdnsState
-	http       httpReassembler
-	maxDevices int    // 0 means DefaultMaxDevices
-	evicted    uint64 // devices dropped to stay inside the limit
-	latest     time.Time
-	frames     int    // packets handed to Add, so a clue can point to its frame
 	gatewayIP  string // from the DHCP router option
-	subnetMask net.IPMask
+	mask       net.IPMask
+}
+
+type Tracker struct {
+	mu          sync.Mutex
+	devices     map[devKey]*device
+	nets        map[scopeKey]*netState
+	mdnsData    map[scopeKey]*mdnsState
+	http        httpReassembler
+	ifaceFn     func(gopacket.Packet) string
+	vlanVisible bool
+	cur         scopeKey // scope of the packet being processed
+	curFrame    int
+	maxDevices  int    // 0 means DefaultMaxDevices
+	evicted     uint64 // devices dropped to stay inside the limit
+	latest      time.Time
+	frames      int // packets handed to Add, so a clue can point to its frame
 }
 
 func NewTracker() *Tracker {
-	return &Tracker{devices: make(map[string]*device)}
+	return &Tracker{
+		devices:     make(map[devKey]*device),
+		nets:        make(map[scopeKey]*netState),
+		mdnsData:    make(map[scopeKey]*mdnsState),
+		vlanVisible: true,
+		cur:         defaultScope,
+	}
+}
+
+// net returns the state of the current scope.
+func (t *Tracker) net() *netState {
+	n := t.nets[t.cur]
+	if n == nil {
+		n = &netState{}
+		t.nets[t.cur] = n
+	}
+	return n
 }
 
 // evict drops the least recently seen tenth of the devices. It is done in one
 // batch, so a flood of new addresses costs one sort per tenth, not one scan
-// per packet. The gateway and anything seen in the current packet stay.
+// per packet. Gateways and anything seen in the current packet stay.
 func (t *Tracker) evict() {
 	type item struct {
-		mac  string
+		key  devKey
 		seen time.Time
 	}
 	items := make([]item, 0, len(t.devices))
-	for mac, d := range t.devices {
-		if mac == t.gatewayMAC || !d.lastSeen.Before(t.latest) {
+	for k, d := range t.devices {
+		if n := t.nets[k.scopeKey]; n != nil && n.gatewayMAC == k.MAC {
 			continue
 		}
-		items = append(items, item{mac, d.lastSeen})
+		if !d.lastSeen.Before(t.latest) {
+			continue
+		}
+		items = append(items, item{k, d.lastSeen})
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].seen.Before(items[j].seen) })
 	n := len(t.devices)/10 + 1
@@ -143,13 +190,15 @@ func (t *Tracker) evict() {
 		n = len(items)
 	}
 	for _, it := range items[:n] {
-		delete(t.devices, it.mac)
+		delete(t.devices, it.key)
 		t.evicted++
 	}
 }
 
+// entry finds or creates the record of a MAC address in the current scope.
 func (t *Tracker) entry(mac string, ts time.Time) *device {
-	d, ok := t.devices[mac]
+	key := devKey{t.cur, mac}
+	d, ok := t.devices[key]
 	if !ok {
 		limit := t.maxDevices
 		if limit <= 0 {
@@ -158,9 +207,10 @@ func (t *Tracker) entry(mac string, ts time.Time) *device {
 		if len(t.devices) >= limit {
 			t.evict()
 		}
-		d = &device{firstSeen: ts, lastSeen: ts, ports: make(map[int]bool)}
-		t.devices[mac] = d
+		d = &device{key: key, firstSeen: ts, lastSeen: ts, ports: make(map[int]bool)}
+		t.devices[key] = d
 	}
+	d.frame = t.curFrame
 	return d
 }
 
@@ -201,31 +251,30 @@ func (t *Tracker) Consume(src PacketReader) error {
 
 func (t *Tracker) Add(packet gopacket.Packet) {
 	t.mu.Lock()
+	defer t.mu.Unlock()
 	t.frames++
 	frame := t.frames
-	t.mu.Unlock()
+	t.curFrame = frame
+	t.cur = t.scopeOf(packet)
 
 	info, ok := ExtractDevice(packet)
 	if !ok {
 		return
 	}
 	ts := packet.Metadata().Timestamp
-
-	t.mu.Lock()
-	defer t.mu.Unlock()
 	if ts.After(t.latest) {
 		t.latest = ts
 	}
 
 	if mac, ok := PublicSourceMAC(packet); ok {
-		t.gatewayMAC = mac
+		t.net().gatewayMAC = mac
 	}
 	if mask, ok := DHCPSubnetMask(packet); ok {
-		t.subnetMask = mask
+		t.net().mask = mask
 	}
 
 	if router, ok := DHCPRouter(packet); ok {
-		t.gatewayIP = router
+		t.net().gatewayIP = router
 	}
 	if mac, ip, ok := DHCPLease(packet); ok {
 		c := t.entry(mac, ts)
@@ -268,7 +317,9 @@ func (t *Tracker) Add(packet gopacket.Packet) {
 		t.entry(mac, ts).setIP(ip)
 	}
 	if ip, ok := DHCPRequestedIP(packet); ok {
-		d.setIP(ip)
+		// Asked for, not granted: kept apart until the device uses it.
+		d.setTentative(ip)
+		d.addEvidence("dhcp requested address (tentative)")
 	}
 
 	if name, ev, ok := DHCPHostname(packet); ok {
@@ -280,7 +331,7 @@ func (t *Tracker) Add(packet gopacket.Packet) {
 	}
 	// A banner from a public address was sent by a remote server and only
 	// relayed by this MAC (the router), so it says nothing about this device.
-	if banner, ev, ok := t.http.feed(packet, ts); ok && info.IP != "" {
+	if banner, ev, ok := t.http.feed(packet, ts, t.cur.Iface+"/"+t.cur.VLAN.String()); ok && info.IP != "" {
 		d.addEvidence(ev)
 		d.httpGuess = keepKnown(d.httpGuess, fingerprints.GuessTypeFromBanner(banner))
 	}
@@ -290,19 +341,35 @@ func (t *Tracker) Add(packet gopacket.Packet) {
 	}
 }
 
-func (t *Tracker) Snapshot() []Asset {
-	t.mu.Lock()
-	defer t.mu.Unlock()
+// record is one device in both output forms, built from the same data so the
+// two endpoints cannot disagree.
+type record struct {
+	key devKey
+	v1  Asset
+	v2  DeviceV2
+	end time.Time
+}
 
-	assets := make([]Asset, 0, len(t.devices))
+// build turns every tracked device into its output records. The caller holds
+// t.mu.
+func (t *Tracker) build() []record {
+	out := make([]record, 0, len(t.devices))
 
-	for mac, d := range t.devices {
+	for key, d := range t.devices {
+		mac := key.MAC
 		vendor := fingerprints.LookupVendor(mac)
-		evidence := append([]string{}, d.evidence...)
+
+		evidence := make([]EvidenceV2, 0, len(d.evidence)+4)
+		for _, e := range d.evidence {
+			evidence = append(evidence, EvidenceV2{Claim: e.claim, Frame: e.frame})
+		}
+		derived := func(claim string) {
+			evidence = append(evidence, EvidenceV2{Claim: claim, Derived: true})
+		}
 
 		deviceType, confidence := "unknown", "low"
 		if vendor != "" {
-			evidence = append(evidence, "mac oui")
+			derived("mac oui")
 			if guess := fingerprints.GuessTypeFromVendor(vendor); guess != "unknown" {
 				deviceType = guess
 			}
@@ -322,34 +389,88 @@ func (t *Tracker) Snapshot() []Asset {
 		}
 		sort.Ints(ports)
 		for _, p := range ports {
-			evidence = append(evidence, fmt.Sprintf("open port %d/tcp", p))
+			derived(fmt.Sprintf("open port %d/tcp", p))
 		}
 
 		if IsPrivateMAC(mac) {
-			evidence = append(evidence, "private (random) mac")
+			derived("private (random) mac")
 		}
 
-		if t.gatewayMAC != "" && mac == t.gatewayMAC {
-			evidence = append(evidence, "default gateway")
+		if n := t.nets[key.scopeKey]; n != nil && n.gatewayMAC != "" && mac == n.gatewayMAC {
+			derived("default gateway")
 			deviceType, confidence = combine(deviceType, confidence, "router")
 		}
 
-		assets = append(assets, Asset{
-			IP:             d.ip,
-			IPv6:           append([]string(nil), d.ipv6...),
-			Infrastructure: d.infra,
-			PreviousIPs:    d.previousIPs(),
-			MAC:            mac,
-			Vendor:         vendor,
-			DeviceType:     deviceType,
-			Confidence:     confidence,
-			Hostname:       d.hostname,
-			Evidence:       evidence,
-			FirstSeen:      d.firstSeen.UTC().Format(time.RFC3339),
-			LastSeen:       d.lastSeen.UTC().Format(time.RFC3339),
+		// /assets.json keeps its old shape: a requested address still shows as
+		// the address when nothing better is known.
+		ip := d.ip
+		if ip == "" {
+			ip = d.tentativeIP
+		}
+		text := make([]string, len(evidence))
+		for i, e := range evidence {
+			text[i] = e.Claim
+		}
+		first := d.firstSeen.UTC().Format(time.RFC3339)
+		last := d.lastSeen.UTC().Format(time.RFC3339)
+
+		out = append(out, record{
+			key: key,
+			end: d.lastSeen,
+			v1: Asset{
+				IP:             ip,
+				IPv6:           append([]string(nil), d.ipv6...),
+				Infrastructure: d.infra,
+				PreviousIPs:    d.previousIPs(),
+				MAC:            mac,
+				Vendor:         vendor,
+				DeviceType:     deviceType,
+				Confidence:     confidence,
+				Hostname:       d.hostname,
+				Evidence:       text,
+				FirstSeen:      first,
+				LastSeen:       last,
+			},
+			v2: DeviceV2{
+				ID:    key.id(),
+				Scope: ScopeV2{Interface: key.Iface, VLAN: key.VLAN},
+				MAC:   mac,
+				Addresses: AddressesV2{
+					IPv4: ipv4Of(d),
+					IPv6: append([]string(nil), d.ipv6...),
+				},
+				Vendor:         vendor,
+				Hostname:       d.hostname,
+				DeviceType:     deviceType,
+				Confidence:     confidence,
+				Evidence:       evidence,
+				Infrastructure: d.infra,
+				FirstSeen:      first,
+				LastSeen:       last,
+			},
 		})
 	}
+	sort.Slice(out, func(i, j int) bool { return out[i].key.id() < out[j].key.id() })
+	return out
+}
 
+// Snapshot is the content of /assets.json. It has one record per MAC address,
+// as before: when a MAC address was seen in several scopes (interface or VLAN),
+// the most recently seen one is shown. /v2/assets.json has all of them.
+func (t *Tracker) Snapshot() []Asset {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	newest := map[string]record{}
+	for _, r := range t.build() {
+		if have, ok := newest[r.v1.MAC]; !ok || r.end.After(have.end) {
+			newest[r.v1.MAC] = r
+		}
+	}
+	assets := make([]Asset, 0, len(newest))
+	for _, r := range newest {
+		assets = append(assets, r.v1)
+	}
 	sort.Slice(assets, func(i, j int) bool { return assets[i].MAC < assets[j].MAC })
 	return assets
 }
@@ -363,20 +484,27 @@ type NetworkInfo struct {
 	Evicted      uint64 `json:"evicted_devices,omitempty"` // dropped to stay inside the device limit
 }
 
-func (t *Tracker) Network() NetworkInfo {
-	t.mu.Lock()
-	defer t.mu.Unlock()
+// networkOf describes one scope.
+func (t *Tracker) networkOf(sk scopeKey) NetworkInfo {
+	n := t.nets[sk]
+	if n == nil {
+		n = &netState{}
+	}
+	info := NetworkInfo{GatewayMAC: n.gatewayMAC}
+	for k := range t.devices {
+		if k.scopeKey == sk {
+			info.DeviceCount++
+		}
+	}
 
-	info := NetworkInfo{GatewayMAC: t.gatewayMAC, DeviceCount: len(t.devices), Evicted: t.evicted}
-
-	gwIP := t.gatewayIP
-	if gw, ok := t.devices[t.gatewayMAC]; ok && gw.ip != "" {
+	gwIP := n.gatewayIP
+	if gw, ok := t.devices[devKey{sk, n.gatewayMAC}]; ok && gw.ip != "" {
 		gwIP = gw.ip
 	}
 	if info.GatewayMAC == "" && gwIP != "" {
-		for mac, d := range t.devices {
-			if d.ip == gwIP {
-				info.GatewayMAC = mac
+		for k, d := range t.devices {
+			if k.scopeKey == sk && d.ip == gwIP {
+				info.GatewayMAC = k.MAC
 			}
 		}
 	}
@@ -390,7 +518,7 @@ func (t *Tracker) Network() NetworkInfo {
 		return info
 	}
 
-	mask, source := t.subnetMask, "dhcp"
+	mask, source := n.mask, "dhcp"
 	if mask == nil {
 		mask, source = net.CIDRMask(24, 32), "assumed /24"
 	}
@@ -398,4 +526,57 @@ func (t *Tracker) Network() NetworkInfo {
 	info.Subnet = fmt.Sprintf("%s/%d", ip.Mask(mask), ones)
 	info.SubnetSource = source
 	return info
+}
+
+// Network is the content of /network.json: the subnet and gateway of the
+// scope with the most devices, and the total device count. /v2/assets.json
+// lists every scope.
+func (t *Tracker) Network() NetworkInfo {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	counts := map[scopeKey]int{}
+	for k := range t.devices {
+		counts[k.scopeKey]++
+	}
+	var best scopeKey
+	bestCount := -1
+	for sk, n := range counts {
+		if n > bestCount || (n == bestCount && scopeLess(sk, best)) {
+			best, bestCount = sk, n
+		}
+	}
+
+	info := NetworkInfo{}
+	if bestCount >= 0 {
+		info = t.networkOf(best)
+	}
+	info.DeviceCount = len(t.devices)
+	info.Evicted = t.evicted
+	return info
+}
+
+func scopeLess(a, b scopeKey) bool {
+	return a.Iface+"/"+a.VLAN.String() < b.Iface+"/"+b.VLAN.String()
+}
+
+// SnapshotV2 is the content of /v2/assets.json.
+func (t *Tracker) SnapshotV2() AssetsV2 {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	recs := t.build()
+	doc := AssetsV2{Version: 2, Devices: make([]DeviceV2, 0, len(recs)), Evicted: t.evicted}
+	seen := map[scopeKey]bool{}
+	for _, r := range recs {
+		doc.Devices = append(doc.Devices, r.v2)
+		if !seen[r.key.scopeKey] {
+			seen[r.key.scopeKey] = true
+			doc.Networks = append(doc.Networks, NetworkV2{
+				Scope:       ScopeV2{Interface: r.key.Iface, VLAN: r.key.VLAN},
+				NetworkInfo: t.networkOf(r.key.scopeKey),
+			})
+		}
+	}
+	return doc
 }

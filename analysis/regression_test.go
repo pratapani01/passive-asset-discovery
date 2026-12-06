@@ -290,7 +290,7 @@ func TestGatewayFromDHCPRouterOption(t *testing.T) {
 	if router, ok := DHCPRouter(ack); !ok || router != "192.168.1.1" {
 		t.Fatalf("DHCPRouter = %q, %v", router, ok)
 	}
-	tracker.gatewayIP = "192.168.1.1"
+	tracker.net().gatewayIP = "192.168.1.1"
 	n := tracker.Network()
 	if n.Gateway != "192.168.1.1" || n.Subnet != "192.168.1.0/24" {
 		t.Errorf("network = %+v, want gateway 192.168.1.1 and subnet 192.168.1.0/24", n)

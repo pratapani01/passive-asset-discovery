@@ -50,7 +50,7 @@ func (r *httpReassembler) dropOldest() {
 }
 
 // feed returns the banner once the response headers are complete.
-func (r *httpReassembler) feed(packet gopacket.Packet, now time.Time) (string, string, bool) {
+func (r *httpReassembler) feed(packet gopacket.Packet, now time.Time, scope string) (string, string, bool) {
 	tcp, ok := packet.Layer(layers.LayerTypeTCP).(*layers.TCP)
 	if !ok || len(tcp.Payload) == 0 {
 		return "", "", false
@@ -59,6 +59,7 @@ func (r *httpReassembler) feed(packet gopacket.Packet, now time.Time) (string, s
 	if !ok {
 		return "", "", false
 	}
+	key = scope + "|" + key // the same addresses on two VLANs are two flows
 	if r.streams == nil {
 		r.streams = make(map[string]*httpStream)
 	}

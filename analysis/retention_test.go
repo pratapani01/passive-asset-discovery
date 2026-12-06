@@ -28,13 +28,13 @@ func TestDeviceLimitEvictsOldestAndReports(t *testing.T) {
 	if n := len(tracker.devices); n > 100 {
 		t.Fatalf("%d devices kept, limit is 100", n)
 	}
-	if _, ok := tracker.devices[router]; !ok {
+	if _, ok := tracker.find(router); !ok {
 		t.Error("the gateway was evicted")
 	}
-	if _, ok := tracker.devices[randomMAC(999)]; !ok {
+	if _, ok := tracker.find(randomMAC(999)); !ok {
 		t.Error("the most recent device was evicted")
 	}
-	if _, ok := tracker.devices[randomMAC(0)]; ok {
+	if _, ok := tracker.find(randomMAC(0)); ok {
 		t.Error("the oldest device was kept")
 	}
 	if got := tracker.Network().Evicted; got == 0 || int(got)+len(tracker.devices) < 1000 {

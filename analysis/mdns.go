@@ -93,42 +93,49 @@ const (
 
 type mdnsState struct {
 	hostIPs   map[string][]string      // host -> addresses announced for it
-	hostOwner map[string]string        // host -> MAC, once an address links it
+	hostOwner map[string]devKey        // host -> device, once an address links it
 	pending   map[string][]MDNSService // services whose host is not linked yet
 }
 
+// mdns returns the mDNS state of the current scope: the same host name on two
+// VLANs is two hosts.
 func (t *Tracker) mdns() *mdnsState {
-	if t.mdnsData == nil {
-		t.mdnsData = &mdnsState{
+	st := t.mdnsData[t.cur]
+	if st == nil {
+		st = &mdnsState{
 			hostIPs:   map[string][]string{},
-			hostOwner: map[string]string{},
+			hostOwner: map[string]devKey{},
 			pending:   map[string][]MDNSService{},
 		}
+		t.mdnsData[t.cur] = st
 	}
-	return t.mdnsData
+	return st
 }
 
-// ownerOfAddress returns the MAC that is known to use ip: the sender if the
-// packet itself came from that address, otherwise any device already seen
-// with it. A service announced for another host (an mDNS proxy) is therefore
-// never given to the proxy.
-func (t *Tracker) ownerOfAddress(ip, sender string, senderIPs []string) string {
+// ownerOfAddress returns the device that is known to use ip in the current
+// scope: the sender if the packet itself came from that address, otherwise any
+// device already seen with it. A service announced for another host (an mDNS
+// proxy) is therefore never given to the proxy.
+func (t *Tracker) ownerOfAddress(ip string, sender devKey, senderIPs []string) (devKey, bool) {
 	for _, s := range senderIPs {
 		if s == ip {
-			return sender
+			return sender, true
 		}
 	}
-	for mac, d := range t.devices {
+	for k, d := range t.devices {
+		if k.scopeKey != t.cur {
+			continue
+		}
 		if d.ip == ip {
-			return mac
+			return k, true
 		}
 		for _, v6 := range d.ipv6 {
 			if v6 == ip {
-				return mac
+				return k, true
 			}
 		}
 	}
-	return ""
+	return devKey{}, false
 }
 
 func packetSourceIPs(packet gopacket.Packet) []string {
@@ -155,6 +162,7 @@ func (t *Tracker) attachService(svc MDNSService, d *device) {
 func (t *Tracker) applyMDNS(packet gopacket.Packet, sender string, facts MDNSFacts) {
 	st := t.mdns()
 	senderIPs := packetSourceIPs(packet)
+	senderKey := devKey{t.cur, sender}
 
 	for host, ips := range facts.Addresses {
 		if _, known := st.hostIPs[host]; !known && len(st.hostIPs) >= maxMDNSHosts {
@@ -177,15 +185,15 @@ func (t *Tracker) applyMDNS(packet gopacket.Packet, sender string, facts MDNSFac
 			continue
 		}
 		for _, ip := range ips {
-			if mac := t.ownerOfAddress(ip, sender, senderIPs); mac != "" {
-				st.hostOwner[host] = mac
+			if k, ok := t.ownerOfAddress(ip, senderKey, senderIPs); ok {
+				st.hostOwner[host] = k
 				break
 			}
 		}
 	}
 
-	for host, mac := range st.hostOwner {
-		d := t.devices[mac]
+	for host, k := range st.hostOwner {
+		d := t.devices[k]
 		if d == nil {
 			continue
 		}
