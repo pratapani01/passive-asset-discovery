@@ -21,7 +21,7 @@ is another record. Here: `if0 / untagged / 04:ba:d6:00:00:01`. The frame number
 | --- | --- | --- |
 | 1 | DHCP request, requested address 192.168.1.40, hostname OFFICE-PRN | The address is only **tentative** (asked for, not granted). Hostname set. Type still `unknown` / `low`. |
 | 2 | mDNS from 192.168.1.40: SRV `Office._ipp._tcp` -> `printer1.local`, A `printer1.local` = 192.168.1.40 | Address ownership: the sender's own source IP equals the A record, so this MAC owns `printer1.local` and the pending service is linked once. The address becomes **current** (the device used it). Evidence `mdns _ipp._tcp` -> printer. Type `printer` / `medium`. |
-| 3 | HTTP response from 192.168.1.40:80, `Server: CUPS/2.4` | Banner read from a public-free (private) source address, so it belongs to this device. Evidence `http banner: CUPS/2.4` -> printer. Two independent protocol sources agree: `printer` / `high`. |
+| 3 | HTTP response from 192.168.1.40:80, `Server: CUPS/2.4` | The source address is private (not a remote server relayed by the router), so the banner belongs to this device. Evidence `http banner: CUPS/2.4` -> printer. Two independent protocol sources agree: `printer` / `high`. |
 
 If the A record had pointed to another IP (an mDNS proxy), the service would
 stay unlinked until some device is seen using that address
