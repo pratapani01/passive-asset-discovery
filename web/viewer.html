@@ -81,6 +81,7 @@
       <tr>
         <th>IP</th>
         <th>MAC</th>
+        <th>Network</th>
         <th>Vendor</th>
         <th>Type</th>
         <th>Confidence</th>
@@ -161,28 +162,46 @@
           '  |  Devices: ' + n.device_count +
           (n.evicted_devices ? '  |  Oldest devices dropped to stay inside the limit: ' + n.evicted_devices : '');
 
-        const res = await fetch('/assets.json', {
+        const res = await fetch('/v2/assets.json', {
           cache: 'no-store'
         });
 
-        const assets = await res.json();
+        const doc = await res.json();
+        const assets = doc.devices || [];
 
         const body = document.getElementById('deviceBody');
         body.innerHTML = '';
 
         assets.forEach(a => {
           const row = document.createElement('tr');
+          const ev = a.evidence || [];
+          const randomMac = ev.some(e => e.claim === 'private (random) mac');
 
-          const addrs = [a.ip || '-'].concat(a.ipv6 || []);
-          const ipCell = cell(addrs.join('\n'));
+          const v4 = (a.addresses && a.addresses.ipv4) || {};
+          const lines = [];
+          if (v4.current) lines.push(v4.current);
+          if (v4.tentative) lines.push(v4.tentative + ' (requested, not yet seen in use)');
+          (v4.history || []).forEach(h => lines.push(h + ' (earlier)'));
+          ((a.addresses && a.addresses.ipv6) || []).forEach(x => lines.push(x));
+          const ipCell = cell(lines.length ? lines.join('\n') : 'no address seen yet');
           ipCell.style.whiteSpace = 'pre-line';
           row.appendChild(ipCell);
           row.appendChild(cell(a.mac));
-          row.appendChild(cell(a.vendor || '-'));
+
+          const vlan = a.scope.vlan;
+          const vlanText = vlan.state === 'tagged' ? 'VLAN ' + vlan.id
+            : vlan.state === 'untagged' ? 'untagged'
+            : 'VLAN unknown';
+          row.appendChild(cell(a.scope.interface + ', ' + vlanText));
+
+          row.appendChild(cell(a.vendor || (randomMac ? 'none (private MAC)' : 'not in OUI list')));
           row.appendChild(cell(a.device_type));
           row.appendChild(cell(a.confidence, a.confidence));
-          row.appendChild(cell(a.hostname || '-'));
-          row.appendChild(cell((a.evidence || []).join(', ')));
+          row.appendChild(cell(a.hostname || 'not announced'));
+
+          const evCell = cell(ev.map(e => e.claim + (e.frame ? ' [#' + e.frame + ']' : '')).join(', '));
+          if (a.type_note) evCell.title = a.type_note;
+          row.appendChild(evCell);
           row.appendChild(cell(a.first_seen));
           row.appendChild(cell(a.last_seen));
 
