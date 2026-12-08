@@ -3,69 +3,97 @@
 <head>
   <meta charset="utf-8">
   <title>Passive Asset Discovery - Viewer</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <style>
+    * { box-sizing: border-box; }
+
     body {
-      font-family: sans-serif;
-      margin: 2rem;
-      background: #f5f5f5;
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+      font-size: 14px;
+      margin: 0;
+      padding: 24px 28px;
+      background: #f3f4f6;
+      color: #1f2937;
+    }
+
+    h1 {
+      font-size: 22px;
+      margin: 0 0 4px;
+    }
+
+    #status {
+      color: #6b7280;
+      margin: 0 0 16px;
+    }
+
+    .bar {
+      margin: 0 0 10px;
+      padding: 10px 14px;
+      background: white;
+      border: 1px solid #e5e7eb;
+      border-radius: 6px;
+      overflow-wrap: anywhere;
+    }
+
+    #capture { border-left: 5px solid #9ca3af; }
+    #capture.running { border-left-color: #16a34a; }
+    #capture.idle { border-left-color: #d97706; }
+    #capture.failed, #capture.permission_required, #capture.partial { border-left-color: #b00020; }
+
+    #network { font-weight: 600; margin-bottom: 16px; }
+
+    .wrap {
+      background: white;
+      border: 1px solid #e5e7eb;
+      border-radius: 6px;
+      overflow-x: auto;
     }
 
     table {
       border-collapse: collapse;
       width: 100%;
-      background: white;
+      table-layout: fixed;
     }
 
     th, td {
-      border: 1px solid #ddd;
-      padding: 8px 12px;
+      padding: 8px 10px;
       text-align: left;
+      vertical-align: top;
+      border-bottom: 1px solid #eef0f3;
+      overflow-wrap: anywhere;
+      white-space: pre-line;
     }
 
     th {
-      background: #333;
+      background: #1f2937;
       color: white;
+      font-weight: 600;
+      font-size: 13px;
+      position: sticky;
+      top: 0;
     }
 
-    .high {
-      color: green;
-      font-weight: bold;
-    }
+    tbody tr:hover { background: #f9fafb; }
 
-    .medium {
-      color: orange;
-    }
+    /* column widths add up to 100% so the table never scrolls sideways */
+    th:nth-child(1) { width: 14%; }  /* IP */
+    th:nth-child(2) { width: 14%; }  /* MAC */
+    th:nth-child(3) { width: 8%; }   /* Network */
+    th:nth-child(4) { width: 11%; }  /* Vendor */
+    th:nth-child(5) { width: 8%; }   /* Type */
+    th:nth-child(6) { width: 9%; }   /* Confidence */
+    th:nth-child(7) { width: 9%; }   /* Hostname */
+    th:nth-child(8) { width: 15%; }  /* Evidence */
+    th:nth-child(9) { width: 6%; }   /* First seen */
+    th:nth-child(10) { width: 6%; }  /* Last seen */
 
-    .low {
-      color: gray;
-    }
+    td.mac { font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+    td.muted { color: #9ca3af; }
+    td.small { font-size: 12px; color: #4b5563; }
 
-    #status {
-      color: #555;
-    }
-
-    #capture {
-      margin: 0 0 10px;
-      padding: 10px;
-      background: white;
-      border: 1px solid #ddd;
-      border-radius: 5px;
-    }
-
-    #capture.running { border-left: 6px solid green; }
-    #capture.idle { border-left: 6px solid orange; }
-    #capture.starting { border-left: 6px solid gray; }
-    #capture.stopped { border-left: 6px solid gray; }
-    #capture.failed, #capture.permission_required, #capture.partial { border-left: 6px solid #b00020; }
-
-    #network {
-      font-weight: bold;
-      margin-bottom: 15px;
-      padding: 10px;
-      background: white;
-      border: 1px solid #ddd;
-      border-radius: 5px;
-    }
+    .high { color: #15803d; font-weight: 600; }
+    .medium { color: #b45309; font-weight: 600; }
+    .low { color: #6b7280; }
   </style>
 </head>
 
@@ -73,9 +101,10 @@
   <h1>Discovered Devices</h1>
 
   <p id="status">Loading...</p>
-  <p id="capture"></p>
-  <p id="network"></p>
+  <p id="capture" class="bar"></p>
+  <p id="network" class="bar"></p>
 
+  <div class="wrap">
   <table>
     <thead>
       <tr>
@@ -94,8 +123,16 @@
 
     <tbody id="deviceBody"></tbody>
   </table>
+  </div>
 
   <script>
+    // 2026-12-08T10:35:02Z -> "08 Dec 16:05:02" (local time); full value on hover
+    function shortTime(iso) {
+      const d = new Date(iso);
+      if (isNaN(d)) return iso || '-';
+      return d.toLocaleString([], { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+    }
+
     function cell(text, cls) {
       const td = document.createElement('td');
       td.textContent = text;
@@ -117,7 +154,7 @@
       const el = document.getElementById('capture');
       try {
         const s = await (await fetch('/status.json', { cache: 'no-store' })).json();
-        el.className = s.state;
+        el.className = 'bar ' + s.state;
         let text;
         if (s.source === 'file') {
           text = 'Recorded capture file ' + (s.file || '') + ', not live data' +
@@ -136,7 +173,7 @@
         if (s.error) text += '  |  ' + s.error;
         el.textContent = text;
       } catch (e) {
-        el.className = '';
+        el.className = 'bar';
         el.textContent = 'Capture status unavailable';
       }
     }
@@ -183,27 +220,28 @@
           if (v4.tentative) lines.push(v4.tentative + ' (requested, not yet seen in use)');
           (v4.history || []).forEach(h => lines.push(h + ' (earlier)'));
           ((a.addresses && a.addresses.ipv6) || []).forEach(x => lines.push(x));
-          const ipCell = cell(lines.length ? lines.join('\n') : 'no address seen yet');
+          const ipCell = cell(lines.length ? lines.join('\n') : 'no address seen yet', lines.length ? '' : 'muted');
           ipCell.style.whiteSpace = 'pre-line';
           row.appendChild(ipCell);
-          row.appendChild(cell(a.mac));
+          row.appendChild(cell(a.mac, 'mac'));
 
           const vlan = a.scope.vlan;
           const vlanText = vlan.state === 'tagged' ? 'VLAN ' + vlan.id
             : vlan.state === 'untagged' ? 'untagged'
             : 'VLAN unknown';
-          row.appendChild(cell(a.scope.interface + ', ' + vlanText));
+          row.appendChild(cell(a.scope.interface + '\n' + vlanText, 'small'));
 
-          row.appendChild(cell(a.vendor || (randomMac ? 'none (private MAC)' : 'not in OUI list')));
+          const vendorCell = a.vendor ? cell(a.vendor) : cell(randomMac ? 'private MAC' : 'not in OUI list', 'muted');
+          row.appendChild(vendorCell);
           row.appendChild(cell(a.device_type));
           row.appendChild(cell(a.confidence, a.confidence));
-          row.appendChild(cell(a.hostname || 'not announced'));
+          row.appendChild(a.hostname ? cell(a.hostname) : cell('not announced', 'muted'));
 
-          const evCell = cell(ev.map(e => e.claim + (e.frame ? ' [#' + e.frame + ']' : '')).join(', '));
+          const evCell = cell(ev.map(e => e.claim + (e.frame ? ' [#' + e.frame + ']' : '')).join(', '), 'small');
           if (a.type_note) evCell.title = a.type_note;
           row.appendChild(evCell);
-          row.appendChild(cell(a.first_seen));
-          row.appendChild(cell(a.last_seen));
+          const f = cell(shortTime(a.first_seen), 'small'); f.title = a.first_seen; row.appendChild(f);
+          const l = cell(shortTime(a.last_seen), 'small'); l.title = a.last_seen; row.appendChild(l);
 
           body.appendChild(row);
         });
