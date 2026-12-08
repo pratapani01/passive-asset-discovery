@@ -4,3 +4,5 @@ testdata/home.pcapng
 testdata/*.local.*
 web/assets.json
 *.exe
+soak.csv
+soak-scan.exe
