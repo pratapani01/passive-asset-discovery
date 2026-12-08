@@ -6,3 +6,5 @@ web/assets.json
 *.exe
 soak.csv
 soak-scan.exe
+soak-err.log
+soak-out.log
