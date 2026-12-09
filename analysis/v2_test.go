@@ -60,7 +60,7 @@ const (
 // Case "a device changes IP": same interface and VLAN, 192.168.1.20 to .35.
 func TestIPChangeKeepsOneRecordWithHistory(t *testing.T) {
 	const mac = "02:11:22:33:44:55"
-	const router = "04:70:56:f8:63:87"
+	const router = "04:70:56:00:00:01"
 	tracker := NewTracker()
 	tracker.Add(tcpPacket(t, timeZero, mac, router, "192.168.1.20", "192.168.1.1", 40000, 443, "x"))
 	tracker.Add(dhcpAck(t, timeZero.Add(time.Minute), router, "192.168.1.1", mac, "192.168.1.35"))
@@ -86,7 +86,7 @@ func TestIPChangeKeepsOneRecordWithHistory(t *testing.T) {
 // A DHCP request alone leaves the requested address tentative.
 func TestDHCPRequestAloneIsTentative(t *testing.T) {
 	const mac = "02:11:22:33:44:55"
-	const router = "04:70:56:f8:63:87"
+	const router = "04:70:56:00:00:01"
 	tracker := NewTracker()
 	tracker.Add(tcpPacket(t, timeZero, mac, router, "192.168.1.20", "192.168.1.1", 40000, 443, "x"))
 	tracker.Add(dhcpRequest(t, timeZero.Add(time.Minute), mac, "192.168.1.35", "phone-1"))
@@ -251,7 +251,7 @@ func TestSwitchAndAccessPointFromLLDP(t *testing.T) {
 
 // Only the gateway evidence: router with medium confidence.
 func TestGatewayAloneIsMediumRouter(t *testing.T) {
-	const router = "04:70:56:f8:63:87"
+	const router = "04:70:56:00:00:01"
 	tracker := NewTracker()
 	tracker.Add(tcpPacket(t, timeZero, router, "02:11:22:33:44:55", "8.8.8.8", "192.168.1.50", 443, 40000, "x"))
 	d := v2Device(t, tracker, router)

@@ -29,7 +29,7 @@ type vlanFrame struct {
 func tcpFrame(t *testing.T, f vlanFrame) []byte {
 	t.Helper()
 	srcMAC, _ := net.ParseMAC(f.srcMAC)
-	dstMAC, _ := net.ParseMAC("04:70:56:f8:63:87")
+	dstMAC, _ := net.ParseMAC("04:70:56:00:00:01")
 	eth := &layers.Ethernet{SrcMAC: srcMAC, DstMAC: dstMAC, EthernetType: layers.EthernetTypeIPv4}
 	stack := []gopacket.SerializableLayer{eth}
 	if f.vlan != 0 {

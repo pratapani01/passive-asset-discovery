@@ -50,7 +50,7 @@ func lldpFrameCaps(t *testing.T, srcMAC string, supported, enabled uint16, malfo
 func TestLLDPInfrastructure(t *testing.T) {
 	const port = "00:d6:fe:37:51:8f"
 	tracker := NewTracker()
-	tracker.Add(tcpPacket(t, timeZero, "02:11:22:33:44:55", "04:70:56:f8:63:87", "192.168.1.5", "192.168.1.1", 1, 2, "x"))
+	tracker.Add(tcpPacket(t, timeZero, "02:11:22:33:44:55", "04:70:56:00:00:01", "192.168.1.5", "192.168.1.1", 1, 2, "x"))
 	tracker.Add(lldpFrame(t, port, false))
 
 	a, found := assetFor(t, tracker, port)

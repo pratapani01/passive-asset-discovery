@@ -9,9 +9,9 @@ func TestLookupVendor(t *testing.T) {
 	}{
 		{"00:0c:41:82:b2:53", "Cisco-Linksys, LLC"},
 		{"00-D0-59-6C-40-4E", "AMBIT MICROSYSTEMS CORP."},
-		{"04:70:56:f8:63:87", "Arcadyan Corporation"},
+		{"04:70:56:00:00:01", "Arcadyan Corporation"},
 		{"48:68:4a:71:b4:e8", "Intel Corporate"},
-		{"66:00:ab:02:df:f7", ""},
+		{"66:00:ab:00:00:01", ""},
 		{"zz:zz:zz:zz:zz:zz", ""},
 		{"00:0c", ""},
 		{"", ""},
@@ -78,7 +78,7 @@ func TestGuessTypeFromHostname(t *testing.T) {
 		hostname string
 		want     string
 	}{
-		{"motorola-edge-50-fusion", "phone"},
+		{"motorola-edge-50", "phone"},
 		{"Johns-iPhone", "phone"},
 		{"Galaxy-S23", "phone"},
 		{"HP-Printer-3F", "printer"},

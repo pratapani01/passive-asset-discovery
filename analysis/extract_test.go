@@ -10,10 +10,10 @@ func TestIsPrivateMAC(t *testing.T) {
 		mac  string
 		want bool
 	}{
-		{"66:00:ab:02:df:f7", true},
+		{"66:00:ab:00:00:01", true},
 		{"22:a1:40:1f:a2:1f", true},
 		{"48:68:4a:71:b4:e8", false},
-		{"04:70:56:f8:63:87", false},
+		{"04:70:56:00:00:01", false},
 		{"not a mac", false},
 		{"", false},
 	}

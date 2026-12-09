@@ -122,12 +122,12 @@ Each device in `/assets.json` (and in the JSON printed in file mode):
 
 ```json
 {
-  "ip": "192.168.29.73",
-  "mac": "66:00:ab:02:df:f7",
+  "ip": "192.168.1.73",
+  "mac": "66:00:ab:00:00:01",
   "vendor": "",
   "device_type": "phone",
   "confidence": "medium",
-  "hostname": "motorola-edge-50-fusion",
+  "hostname": "motorola-edge-50",
   "evidence": ["dhcp hostname", "private (random) mac"],
   "first_seen": "2026-11-22T04:08:37Z",
   "last_seen": "2026-11-22T04:08:37Z"
@@ -152,7 +152,7 @@ Each device in `/assets.json` (and in the JSON printed in file mode):
   "subnet": "192.168.29.0/24",
   "subnet_source": "assumed /24",
   "gateway": "192.168.29.1",
-  "gateway_mac": "04:70:56:f8:63:87",
+  "gateway_mac": "04:70:56:00:00:01",
   "device_count": 4
 }
 ```

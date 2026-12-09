@@ -14,7 +14,7 @@ func randomMAC(i int) string {
 // An endless stream of new MAC addresses must not grow memory without bound,
 // and the loss must be visible.
 func TestDeviceLimitEvictsOldestAndReports(t *testing.T) {
-	const router = "04:70:56:f8:63:87"
+	const router = "04:70:56:00:00:01"
 	tracker := NewTracker()
 	tracker.maxDevices = 100
 
@@ -73,7 +73,7 @@ func TestConcurrentAddSnapshotNetwork(t *testing.T) {
 		}()
 	}
 	for i := 0; i < 2000; i++ {
-		tracker.Add(tcpPacket(t, timeZero.Add(time.Duration(i)*time.Millisecond), randomMAC(i%50), "04:70:56:f8:63:87", "192.168.1.50", "192.168.1.1", 1, 2, "x"))
+		tracker.Add(tcpPacket(t, timeZero.Add(time.Duration(i)*time.Millisecond), randomMAC(i%50), "04:70:56:00:00:01", "192.168.1.50", "192.168.1.1", 1, 2, "x"))
 	}
 	close(stop)
 	wg.Wait()

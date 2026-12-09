@@ -84,7 +84,7 @@ func TestAllowPartialKeepsDevicesAndWarns(t *testing.T) {
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("exit with -allow-partial: %v\n%s", err, stderr.String())
 	}
-	if !strings.Contains(stdout.String(), "04:70:56:f8:63:87") && !strings.Contains(stdout.String(), "02:11:22:33:44:55") {
+	if !strings.Contains(stdout.String(), "04:70:56:00:00:01") && !strings.Contains(stdout.String(), "02:11:22:33:44:55") {
 		t.Errorf("no devices in the partial output: %s", stdout.String())
 	}
 	if !strings.Contains(stderr.String(), "partial") {

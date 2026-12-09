@@ -112,8 +112,8 @@ func assetByMAC(t *testing.T, tracker *Tracker, mac string) (ip, deviceType stri
 func TestRegressionStaleIP(t *testing.T) {
 	const mac = "02:11:22:33:44:55"
 	tracker := NewTracker()
-	tracker.Add(tcpPacket(t, timeZero, mac, "04:70:56:f8:63:87", "10.184.18.170", "10.184.18.1", 40000, 443, "x"))
-	tracker.Add(tcpPacket(t, timeZero.Add(time.Minute), mac, "04:70:56:f8:63:87", "10.184.18.185", "10.184.18.1", 40000, 443, "x"))
+	tracker.Add(tcpPacket(t, timeZero, mac, "04:70:56:00:00:01", "10.184.18.170", "10.184.18.1", 40000, 443, "x"))
+	tracker.Add(tcpPacket(t, timeZero.Add(time.Minute), mac, "04:70:56:00:00:01", "10.184.18.185", "10.184.18.1", 40000, 443, "x"))
 
 	ip, _, found := assetByMAC(t, tracker, mac)
 	if !found {
@@ -173,7 +173,7 @@ func writeCapture(t *testing.T, path string, count int) {
 		t.Fatal(err)
 	}
 	for i := 0; i < count; i++ {
-		p := tcpPacket(t, timeZero.Add(time.Duration(i)*time.Second), "02:11:22:33:44:55", "04:70:56:f8:63:87",
+		p := tcpPacket(t, timeZero.Add(time.Duration(i)*time.Second), "02:11:22:33:44:55", "04:70:56:00:00:01",
 			"192.168.1.50", "192.168.1.1", 40000, 443, "payload payload payload")
 		if err := w.WritePacket(p.Metadata().CaptureInfo, p.Data()); err != nil {
 			t.Fatal(err)
@@ -233,7 +233,7 @@ func TestRegressionStoppedCaptureKeepsDevicesAndReportsError(t *testing.T) {
 	stopErr := errors.New("interface went down")
 	src := &failingSource{
 		packets: []gopacket.Packet{
-			tcpPacket(t, timeZero, "02:11:22:33:44:55", "04:70:56:f8:63:87", "192.168.1.50", "192.168.1.1", 40000, 443, "x"),
+			tcpPacket(t, timeZero, "02:11:22:33:44:55", "04:70:56:00:00:01", "192.168.1.50", "192.168.1.1", 40000, 443, "x"),
 		},
 		err: stopErr,
 	}
@@ -251,7 +251,7 @@ func TestRegressionStoppedCaptureKeepsDevicesAndReportsError(t *testing.T) {
 // banner from a device on the local network is still used.
 func TestIPHistoryAndLocalBanner(t *testing.T) {
 	const mac = "02:11:22:33:44:55"
-	const router = "04:70:56:f8:63:87"
+	const router = "04:70:56:00:00:01"
 	tracker := NewTracker()
 	tracker.Add(tcpPacket(t, timeZero, mac, router, "10.184.18.170", "10.184.18.1", 40000, 443, "x"))
 	tracker.Add(tcpPacket(t, timeZero.Add(time.Minute), mac, router, "10.184.18.185", "10.184.18.1", 40000, 443, "x"))
