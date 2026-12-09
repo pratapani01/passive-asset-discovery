@@ -162,3 +162,58 @@ func TestSupervisorRestartsAfterSleep(t *testing.T) {
 	}
 	sup.Stop()
 }
+
+// trackedSource counts how many sources are open at the same time.
+type trackedSource struct {
+	*fakeSource
+	active *atomic.Int32
+	max    *atomic.Int32
+}
+
+func (s *trackedSource) Close() error {
+	s.once.Do(func() { close(s.done); s.active.Add(-1) })
+	return nil
+}
+
+// After a failure or a sleep, exactly one capture session is running again:
+// the old one is closed before the new one opens, and nothing is left open
+// after Stop. The status shows the interruption in between.
+func TestRecoveryLeavesExactlyOneSession(t *testing.T) {
+	st := NewStatusTracker("Wi-Fi")
+	var active, max atomic.Int32
+	srcs := make(chan *trackedSource, 10)
+	sup := &Supervisor{
+		Status: st, Consume: consume, Backoff: func(int) time.Duration { return 150 * time.Millisecond },
+		Open: func() (PacketSource, error) {
+			n := active.Add(1)
+			if n > max.Load() {
+				max.Store(n)
+			}
+			st.SetState(StateRunning) // what the real OpenLive does
+			s := &trackedSource{fakeSource: newFake(), active: &active, max: &max}
+			srcs <- s
+			return s, nil
+		},
+	}
+	go sup.Run()
+	for round := 1; round <= 3; round++ {
+		s := <-srcs
+		s.err <- errors.New("adapter reset")
+		waitFor(t, func() bool { return st.Snapshot().State == StateReconnecting })
+		if got := st.Snapshot(); got.Restarts != uint64(round) || got.Error == "" {
+			t.Fatalf("round %d: status %+v, want reconnecting with the reason and %d restarts", round, got, round)
+		}
+		if active.Load() != 0 {
+			t.Fatalf("round %d: %d sessions still open during the pause, want 0", round, active.Load())
+		}
+	}
+	<-srcs // the fourth session
+	if active.Load() != 1 {
+		t.Fatalf("%d sessions open after recovery, want exactly 1", active.Load())
+	}
+	sup.Stop()
+	waitFor(t, func() bool { return active.Load() == 0 })
+	if max.Load() != 1 {
+		t.Fatalf("at most %d sessions were open at once, want 1", max.Load())
+	}
+}
