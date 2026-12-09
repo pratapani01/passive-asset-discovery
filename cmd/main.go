@@ -2,379 +2,179 @@ package main
 
 import (
 	"encoding/json"
+	"flag"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
-	"sort"
-	"sync"
+	"os/signal"
+	"strings"
+	"syscall"
 	"time"
 
 	"github.com/google/gopacket"
 
 	"passive-asset-discovery/analysis"
 	"passive-asset-discovery/capture"
-	"passive-asset-discovery/fingerprints"
 )
 
-const tsharkPath = `C:\Program Files\Wireshark\tshark.exe`
-
-// Tracker collects everything we learn about each device.
-// The mutex protects shared data between packet capture and web server.
-type Tracker struct {
-	mu          sync.Mutex
-	devices     map[string]analysis.DeviceInfo
-	firstSeen   map[string]time.Time
-	lastSeen    map[string]time.Time
-	hostnames   map[string]string
-	evidenceMap map[string][]string
-	mdnsGuess   map[string]string
-	httpGuess   map[string]string
-
-	ports      map[string]map[int]bool
-	gatewayMAC string
+func encodeJSON(w io.Writer, v any) error {
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	return enc.Encode(v)
 }
 
-func NewTracker() *Tracker {
-	return &Tracker{
-		devices:     make(map[string]analysis.DeviceInfo),
-		firstSeen:   make(map[string]time.Time),
-		lastSeen:    make(map[string]time.Time),
-		hostnames:   make(map[string]string),
-		evidenceMap: make(map[string][]string),
-		mdnsGuess:   make(map[string]string),
-		httpGuess:   make(map[string]string),
-
-		ports: make(map[string]map[int]bool),
+func writeResponse(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	if err := encodeJSON(w, v); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
 	}
 }
 
-func (t *Tracker) addEvidence(mac, ev string) {
-	for _, e := range t.evidenceMap[mac] {
-		if e == ev {
-			return
-		}
-	}
-
-	t.evidenceMap[mac] = append(t.evidenceMap[mac], ev)
+func fatal(msg string) {
+	fmt.Fprintln(os.Stderr, "error:", msg)
+	os.Exit(1)
 }
 
-// setIP records an IP for a MAC if we don't have one yet.
-func (t *Tracker) setIP(mac, ip string, ts time.Time) {
-	dev, seen := t.devices[mac]
+func usage() {
+	fmt.Fprint(os.Stderr, `Usage:
+  passive-scan [flags] <capture.pcap | capture.pcapng>
+  passive-scan [flags] live [interface]
 
-	if !seen {
-		t.devices[mac] = analysis.DeviceInfo{
-			MAC: mac,
-			IP:  ip,
-		}
-		t.firstSeen[mac] = ts
-		t.lastSeen[mac] = ts
-		return
-	}
-
-	if dev.IP == "" {
-		dev.IP = ip
-		t.devices[mac] = dev
-	}
-}
-
-// Add learns from one packet.
-func (t *Tracker) Add(packet gopacket.Packet) {
-	info, ok := analysis.ExtractDevice(packet)
-	if !ok || info.MAC == "" {
-		return
-	}
-
-	t.mu.Lock()
-	defer t.mu.Unlock()
-
-	// Detect gateway MAC
-	if gw, ok := analysis.PublicSourceMAC(packet); ok {
-		t.gatewayMAC = gw
-	}
-
-	// Collect TCP port clues
-	// Only count devices having an IP address
-	if info.IP != "" {
-		if port, ok := analysis.OpenPortClue(packet); ok {
-			if t.ports[info.MAC] == nil {
-				t.ports[info.MAC] = make(map[int]bool)
-			}
-			t.ports[info.MAC][port] = true
-		}
-	}
-
-	ts := packet.Metadata().Timestamp
-
-	existing, seen := t.devices[info.MAC]
-	if !seen {
-		t.devices[info.MAC] = info
-		t.firstSeen[info.MAC] = ts
-	} else if existing.IP == "" && info.IP != "" {
-		t.devices[info.MAC] = info
-	}
-
-	t.lastSeen[info.MAC] = ts
-
-	// ARP IP discovery
-	if mac, ip, ok := analysis.ARPClue(packet); ok {
-		t.setIP(mac, ip, ts)
-	}
-
-	// DHCP requested IP discovery
-	if ip, ok := analysis.DHCPRequestedIP(packet); ok {
-		t.setIP(info.MAC, ip, ts)
-	}
-
-	// DHCP hostname discovery
-	if hostname, ev, ok := analysis.DHCPHostname(packet); ok {
-		t.hostnames[info.MAC] = hostname
-		t.addEvidence(info.MAC, ev)
-	}
-
-	// mDNS identification
-	if guess, ev, ok := analysis.MDNSClue(packet); ok {
-		t.addEvidence(info.MAC, ev)
-
-		if guess != "unknown" {
-			t.mdnsGuess[info.MAC] = guess
-		}
-	}
-
-	// HTTP banner identification
-	if banner, ev, ok := analysis.HTTPBannerClue(packet); ok {
-		t.addEvidence(info.MAC, ev)
-
-		guess := fingerprints.GuessTypeFromBanner(banner)
-		if guess != "unknown" {
-			t.httpGuess[info.MAC] = guess
-		}
-	}
-}
-
-// Snapshot builds the current sorted device list.
-func (t *Tracker) Snapshot() []analysis.Asset {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-
-	assets := []analysis.Asset{}
-
-	for mac, dev := range t.devices {
-		vendor := fingerprints.LookupVendor(mac)
-
-		evidence := append([]string{}, t.evidenceMap[mac]...)
-
-		if vendor != "" {
-			evidence = append(evidence, "mac oui")
-		}
-
-		deviceType := "unknown"
-		confidence := "low"
-
-		// Vendor-based identification
-		if vendor != "" {
-			if guessed := fingerprints.GuessTypeFromVendor(vendor); guessed != "unknown" {
-				deviceType = guessed
-			}
-		}
-
-		// mDNS identification
-		if mg, ok := t.mdnsGuess[mac]; ok {
-			if deviceType == "unknown" {
-				deviceType = mg
-				confidence = "medium"
-			} else if mg == deviceType {
-				confidence = "high"
-			}
-		}
-
-		// HTTP banner identification
-		if hg, ok := t.httpGuess[mac]; ok {
-			if deviceType == "unknown" {
-				deviceType = hg
-				confidence = "medium"
-			} else if hg == deviceType {
-				confidence = "high"
-			}
-		}
-
-		// Hostname identification
-		if t.hostnames[mac] != "" {
-			if ht := fingerprints.GuessTypeFromHostname(t.hostnames[mac]); ht != "unknown" {
-				if deviceType == "unknown" {
-					deviceType = ht
-					confidence = "medium"
-				} else if ht == deviceType {
-					confidence = "high"
-				}
-			}
-		}
-
-		// Add port evidence
-		ports := []int{}
-
-		for p := range t.ports[mac] {
-			ports = append(ports, p)
-		}
-
-		sort.Ints(ports)
-
-		for _, p := range ports {
-			evidence = append(
-				evidence,
-				fmt.Sprintf("open port %d/tcp", p),
-			)
-		}
-
-		// Identify private/random MAC
-		if analysis.IsPrivateMAC(mac) {
-			evidence = append(evidence, "private (random) mac")
-		}
-
-		// Identify gateway
-		if t.gatewayMAC != "" && mac == t.gatewayMAC {
-			evidence = append(evidence, "default gateway")
-
-			if deviceType == "unknown" {
-				deviceType = "router"
-				confidence = "medium"
-			}
-		}
-
-		assets = append(assets, analysis.Asset{
-			IP:         dev.IP,
-			MAC:        mac,
-			Vendor:     vendor,
-			DeviceType: deviceType,
-			Confidence: confidence,
-			Hostname:   t.hostnames[mac],
-			Evidence:   evidence,
-			FirstSeen:  t.firstSeen[mac].UTC().Format(time.RFC3339),
-			LastSeen:   t.lastSeen[mac].UTC().Format(time.RFC3339),
-		})
-	}
-
-	sort.Slice(assets, func(i, j int) bool {
-		return assets[i].MAC < assets[j].MAC
-	})
-
-	return assets
-}
-
-// NetworkInfo contains a summary of the discovered network.
-type NetworkInfo struct {
-	Subnet      string `json:"subnet"`
-	Gateway     string `json:"gateway"`
-	GatewayMAC  string `json:"gateway_mac"`
-	DeviceCount int    `json:"device_count"`
-}
-
-// Network summarises the network.
-// Subnet assumes a /24, which is typical for a home router.
-func (t *Tracker) Network() NetworkInfo {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-
-	info := NetworkInfo{
-		GatewayMAC:  t.gatewayMAC,
-		DeviceCount: len(t.devices),
-	}
-
-	if gw, ok := t.devices[t.gatewayMAC]; ok && gw.IP != "" {
-		info.Gateway = gw.IP
-
-		if ip := net.ParseIP(gw.IP).To4(); ip != nil {
-			info.Subnet = fmt.Sprintf(
-				"%d.%d.%d.0/24",
-				ip[0], ip[1], ip[2],
-			)
-		}
-	}
-
-	return info
-}
-
-// readPackets feeds every packet from the source to the tracker.
-// For a file it ends at the end of the file; for live it runs until stopped.
-func readPackets(src capture.PacketSource, t *Tracker) {
-	for {
-		packet, err := src.Next()
-		if err != nil {
-			return
-		}
-
-		t.Add(packet)
-	}
+Flags:
+`)
+	flag.PrintDefaults()
 }
 
 func main() {
-	if len(os.Args) < 2 {
-		fmt.Println("Usage:")
-		fmt.Println("  go run ./cmd/main.go <file.pcap>")
-		fmt.Println("  go run ./cmd/main.go live [interface-name]")
-		os.Exit(1)
+	addr := flag.String("addr", "127.0.0.1:8080", "address the web viewer listens on")
+	tshark := flag.String("tshark", "", "path to tshark (live mode on Linux and macOS only, found automatically if empty)")
+	allowPartial := flag.Bool("allow-partial", false, "capture file mode: keep going with the devices read so far when the file ends early (default is to fail)")
+	noWeb := flag.Bool("no-web", false, "capture file mode: print the JSON and exit without starting the viewer")
+	flag.Usage = usage
+	flag.Parse()
+
+	args := flag.Args()
+	if len(args) == 0 {
+		usage()
+		os.Exit(2)
 	}
 
-	tracker := NewTracker()
+	tracker := analysis.NewTracker()
+	stop := func() {}
 
-	if os.Args[1] == "live" {
-		iface := "Wi-Fi"
+	var status *capture.StatusTracker
+	var ln net.Listener
 
-		if len(os.Args) >= 3 {
-			iface = os.Args[2]
+	if args[0] == "live" {
+		iface := capture.DefaultInterface()
+		if len(args) > 1 {
+			iface = args[1]
+		}
+		if iface == "" {
+			fatal("no default interface on this system, pass one (for example: passive-scan live wlan0)")
 		}
 
-		src, err := capture.NewLiveSource(tsharkPath, iface)
-		if err != nil {
-			fmt.Println("Error starting live capture:", err)
-			os.Exit(1)
+		// Take the viewer port first: if it is busy, say so before capturing.
+		var err error
+		if ln, err = net.Listen("tcp", *addr); err != nil {
+			fatal(err.Error())
 		}
 
-		defer src.Close()
-
-		go readPackets(src, tracker)
-
-		fmt.Println("Listening live on:", iface, "(passive only)")
+		status = capture.NewStatusTracker(iface)
+		// A live capture is one interface. Whether VLAN tags are visible
+		// depends on the platform: the Windows Wi-Fi capture delivers frames
+		// without them, so the VLAN is reported as unknown.
+		tracker.SetCapture(func(gopacket.Packet) string { return "live:" + iface }, capture.LiveShowsVLANTags)
+		// The capture is restarted if it ends by itself (adapter reset, the
+		// computer slept). The viewer starts even if the capture cannot, so
+		// /status.json can say why (for example: permission required).
+		sup := &capture.Supervisor{
+			Status: status,
+			Open: func() (capture.PacketSource, error) {
+				opened, err := capture.OpenLive(iface, *tshark, status)
+				if err != nil {
+					fmt.Fprintln(os.Stderr, "capture failed:", err)
+					return nil, err
+				}
+				fmt.Fprintf(os.Stderr, "Listening on %s (passive, nothing is sent)\n", iface)
+				return opened, nil
+			},
+			Consume: func(src capture.PacketSource) error {
+				err := tracker.Consume(src)
+				msg := "capture ended"
+				if err != nil {
+					msg += ": " + err.Error()
+				}
+				if d, ok := src.(interface{ Diagnostics() string }); ok && d.Diagnostics() != "" {
+					msg += " (" + d.Diagnostics() + ")"
+				}
+				fmt.Fprintln(os.Stderr, msg)
+				return err
+			},
+		}
+		stop = func() {
+			sup.Stop()
+			status.SetState(capture.StateStopped)
+		}
+		go sup.Run()
 	} else {
-		src, err := capture.NewPCAPSource(os.Args[1])
+		pcap, err := capture.NewPCAPSource(args[0])
 		if err != nil {
-			fmt.Println("Error opening pcap:", err)
-			os.Exit(1)
+			fatal(err.Error())
+		}
+		status = capture.NewFileStatus(args[0])
+		// A recorded file shows the frames as they were captured, tags included.
+		// pcapng files name their interfaces by index within the file.
+		tracker.SetCapture(func(p gopacket.Packet) string {
+			return fmt.Sprintf("file:if%d", p.Metadata().InterfaceIndex)
+		}, true)
+		src := capture.NewCountingSource(pcap, status)
+		err = tracker.Consume(src)
+		src.Close()
+		if err != nil {
+			if !*allowPartial {
+				fatal(fmt.Sprintf("capture file ended early or could not be read: %v (use -allow-partial to keep the devices read so far)", err))
+			}
+			status.Partial(err)
+			fmt.Fprintln(os.Stderr, "warning: partial result, capture ended early:", err)
 		}
 
-		readPackets(src, tracker)
-		src.Close()
-
-		out, _ := json.MarshalIndent(tracker.Snapshot(), "", "  ")
-		fmt.Println(string(out))
-	}
-
-	// Assets endpoint
-	http.HandleFunc("/assets.json", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Cache-Control", "no-store")
-
-		out, err := json.MarshalIndent(tracker.Snapshot(), "", "  ")
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+		if err := encodeJSON(os.Stdout, tracker.Snapshot()); err != nil {
+			fatal(err.Error())
+		}
+		if *noWeb {
 			return
 		}
+	}
 
-		w.Write(out)
-	})
+	interrupt := make(chan os.Signal, 1)
+	signal.Notify(interrupt, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		<-interrupt
+		stop()
+		os.Exit(0)
+	}()
 
-	// Network summary endpoint
-	http.HandleFunc("/network.json", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Cache-Control", "no-store")
+	mux := newMux(tracker, status)
 
-		json.NewEncoder(w).Encode(tracker.Network())
-	})
+	shown := *addr
+	if strings.HasPrefix(shown, ":") {
+		shown = "localhost" + shown
+	}
+	fmt.Fprintf(os.Stderr, "Viewer: http://%s/viewer.html (Ctrl+C to stop)\n", shown)
 
-	// Serve dashboard
-	http.Handle("/", http.FileServer(http.Dir("web")))
-
-	fmt.Println("Viewer: http://localhost:8080/viewer.html  (Ctrl+C to stop)")
-	http.ListenAndServe(":8080", nil)
+	if ln == nil {
+		var err error
+		if ln, err = net.Listen("tcp", *addr); err != nil {
+			fatal(err.Error())
+		}
+	}
+	srv := &http.Server{Handler: protect(mux, *addr), ReadHeaderTimeout: 5 * time.Second}
+	if err := srv.Serve(ln); err != nil {
+		stop()
+		fatal(err.Error())
+	}
 }
