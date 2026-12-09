@@ -24,15 +24,18 @@ import (
 //	computer, tv_or_speaker, iot_device as before.
 //	unknown        no evidence attributed to this device identifies its class.
 //
-// A vendor name never decides the category on its own: only vendors that make
-// one kind of device (fingerprints.VendorClass) give a low-confidence guess.
+// A vendor name never decides the category, and never raises the confidence.
+// For the short list of vendors that make essentially one kind of device
+// (fingerprints.VendorClass) the vendor is shown in type_basis as a "hint"
+// (or "corroborating" / "conflicting" next to protocol evidence), but a MAC
+// prefix alone leaves the category unknown.
 
 // TypeBasis is one piece of evidence behind a category.
 type TypeBasis struct {
 	Source   string `json:"source"` // lldp, cdp, mdns, http, ssdp, gateway, hostname, vendor
 	Claim    string `json:"claim"`
 	Suggests string `json:"suggests,omitempty"`
-	Role     string `json:"role"` // supporting, conflicting or corroborating
+	Role     string `json:"role"` // supporting, conflicting, corroborating or hint
 }
 
 type clue struct {
@@ -91,7 +94,7 @@ func known(t string) bool { return t != "" && t != "unknown" }
 // classify decides the /v2 category from the evidence attributed to one
 // device. Each source counts once. Two sources that agree give high
 // confidence, one protocol source gives medium, and a name or a
-// single-class vendor alone gives low. Disagreement is shown, never hidden.
+// vendor alone leaves the category unknown. Disagreement is shown, never hidden.
 func classify(d *device, vendor string, gateway bool) (typ, confidence string, basis []TypeBasis, note string) {
 	var clues []clue
 	if t, claim := infraType(d.infra); claim != "" {
@@ -132,8 +135,8 @@ func classify(d *device, vendor string, gateway bool) (typ, confidence string, b
 	if len(groups) == 0 {
 		switch {
 		case known(vendorType):
-			basis = append(basis, TypeBasis{"vendor", vendor, vendorType, "supporting"})
-			return vendorType, "low", basis, "only the vendor name, which makes one kind of device"
+			basis = append(basis, TypeBasis{"vendor", vendor, vendorType, "hint"})
+			note = "only a vendor hint (" + vendor + " mostly makes devices of one kind); a MAC prefix alone does not decide the type"
 		case vendor != "":
 			note = "no protocol evidence for this device; the vendor name (" + vendor + ") does not identify a device class and is not used"
 		default:
@@ -180,8 +183,11 @@ func classify(d *device, vendor string, gateway bool) (typ, confidence string, b
 			basis = append(basis, TypeBasis{c.source, c.claim, ty, role})
 		}
 	}
-	if vendorType == typ {
+	switch {
+	case vendorType == typ:
 		basis = append(basis, TypeBasis{"vendor", vendor, vendorType, "corroborating"})
+	case known(vendorType):
+		basis = append(basis, TypeBasis{"vendor", vendor, vendorType, "conflicting"})
 	}
 
 	switch {
@@ -198,11 +204,17 @@ func classify(d *device, vendor string, gateway bool) (typ, confidence string, b
 	default:
 		confidence = "low"
 	}
-	if vendor != "" && !known(vendorType) {
+	switch {
+	case vendor != "" && !known(vendorType):
 		if note != "" {
 			note += "; "
 		}
 		note += "vendor " + vendor + " does not identify a device class and is not used"
+	case known(vendorType) && vendorType != typ:
+		if note != "" {
+			note += "; "
+		}
+		note += "vendor hint (" + vendorType + ") disagrees with the protocol evidence and is not used"
 	}
 	return typ, confidence, basis, note
 }

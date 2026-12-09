@@ -29,9 +29,10 @@ stay unlinked until some device is seen using that address
 
 ## Step 3: classification
 
-Sources are ranked LLDP/CDP > mDNS > HTTP/SSDP/gateway > hostname > vendor.
-Two agreeing sources give `high`. The vendor is not used because D-Link does
-not identify a device class; `type_note` says so.
+Sources are ranked LLDP/CDP > mDNS > HTTP/SSDP/gateway > hostname. Two agreeing
+sources give `high`. The vendor is never a source: D-Link does not identify a
+device class, so it is not used, and `type_note` says so. (For vendors that make
+essentially one kind of device the vendor is only a hint; see the README.)
 
 ## Step 4: final `/v2/assets.json` record (actual test output)
 
@@ -66,9 +67,59 @@ State after each packet (from the test log):
     frame 2: current   192.168.1.40, printer/medium
     frame 3: current   192.168.1.40, printer/high
 
-## Step 5: what `/assets.json` shows for the same device
+## Step 5: the same device in `/assets.json`
 
-One record per MAC with the older fields only (`ip`, `mac`, `vendor`,
-`device_type`, `confidence`, `hostname`, `evidence`, times). The older logic
-still lets the vendor guess apply there, which is a known difference to
-confirm with Sir.
+One record per MAC, legacy fields and legacy rules (the vendor name can win):
+
+```json
+{
+  "ip": "192.168.1.40",
+  "mac": "04:ba:d6:00:00:01",
+  "vendor": "D-Link Corporation",
+  "device_type": "router",
+  "confidence": "low",
+  "hostname": "printer1",
+  "evidence": ["mdns hostname", "mdns _ipp._tcp", "http banner: CUPS/2.4", "mac oui"]
+}
+```
+
+Same device, two answers: `/assets.json` says `router`/`low` (the vendor
+guess), `/v2/assets.json` says `printer`/`high` with the evidence. This is the
+regression case `TestDLinkPrinterWhatEachEndpointReturns`. Consumers that need
+evidence-based classification should use `/v2/assets.json`.
+
+## Same MAC on two VLANs, both endpoints
+
+Test `TestSameMACOnTwoVLANs` (`go test ./cmd -run TestSameMACOnTwoVLANs -v`).
+Input: three frames from MAC `02:11:22:33:44:55`: VLAN 10 / 192.168.10.20 at
+t+0 s, VLAN 20 / 192.168.20.30 at t+1 s, VLAN 10 / 192.168.10.20 at t+2 s.
+
+`/v2/assets.json` shows each scope separately (shortened):
+
+```json
+{ "version": 2, "devices": [
+  { "id": "file:if0/vlan:10/02:11:22:33:44:55",
+    "scope": { "interface": "file:if0", "vlan": { "state": "tagged", "id": 10 } },
+    "mac": "02:11:22:33:44:55",
+    "addresses": { "ipv4": { "current": "192.168.10.20" } },
+    "first_seen": "2023-11-14T22:13:20Z", "last_seen": "2023-11-14T22:13:22Z" },
+  { "id": "file:if0/vlan:20/02:11:22:33:44:55",
+    "scope": { "interface": "file:if0", "vlan": { "state": "tagged", "id": 20 } },
+    "mac": "02:11:22:33:44:55",
+    "addresses": { "ipv4": { "current": "192.168.20.30" } },
+    "first_seen": "2023-11-14T22:13:21Z", "last_seen": "2023-11-14T22:13:21Z" }
+] }
+```
+
+`/assets.json` keeps one record for the MAC: the scope observed most recently
+(VLAN 10, last packet at t+2 s):
+
+```json
+[ { "ip": "192.168.10.20", "mac": "02:11:22:33:44:55", "vendor": "",
+    "device_type": "unknown", "confidence": "low",
+    "evidence": ["private (random) mac"],
+    "first_seen": "2023-11-14T22:13:20Z", "last_seen": "2023-11-14T22:13:22Z" } ]
+```
+
+Selection rule: latest packet time wins; on an exact tie the smaller scope id
+wins (`TestAssetsJSONPicksMostRecentScopeAndBreaksTiesByID`).

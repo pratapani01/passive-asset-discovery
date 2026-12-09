@@ -47,7 +47,7 @@ web page that refreshes by itself.
 - To read a capture file: nothing else.
 - To capture live on Windows: nothing to install, but the terminal must be run
   as Administrator. Tested configuration: Windows 11 build 26300, Intel AX200
-  Wi-Fi adapter, Administrator terminal (needs `Pktmonapi.dll`). No support
+  Wi-Fi adapter, Administrator terminal (needs `Pktmonapi.dll`; test plan and results in `docs/windows-test-plan.md`). No support
   range is claimed for other Windows versions until deploy versions are known
   and startup, permission denial, packet counts and clean shutdown are tested.
   If the permission is missing the viewer starts anyway and shows
@@ -110,7 +110,7 @@ it.
 | URL | Content |
 | --- | --- |
 | `/viewer.html` | The device table. It refreshes every 3 seconds. |
-| `/assets.json` | The device list as JSON, one record per MAC. Format kept compatible with existing consumers (v1 fields and category values). |
+| `/assets.json` | Legacy list, one record per MAC. Fields and category values are unchanged for existing consumers. If a MAC was seen in several scopes (capture interface + VLAN), the scope observed most recently is kept (latest packet time; on an exact tie the smaller scope id wins, so the result is predictable). It uses the older classification, which can be wrong; use `/v2/assets.json` for evidence-based classification. |
 | `/v2/assets.json` | Scoped records: one per capture interface + MAC + VLAN, with IPv4 current/tentative/history, structured evidence (claim, frame, derived), `type_basis` and `type_note`, and the networks seen. |
 | `/v2/assets.csv` | The same devices as a CSV file for a spreadsheet, one row per interface + VLAN + MAC. The viewer has a "Download CSV" link. Text that could run as a formula is prefixed with an apostrophe. |
 | `/network.json` | Subnet, gateway and device count. |
@@ -176,12 +176,26 @@ Evidence strings and where they come from:
 | `private (random) mac` | The MAC is locally administered, as used by phones for privacy. |
 | `default gateway` | The device forwards traffic from public IP addresses. |
 
+### Legacy classification in `/assets.json`
+
+`/assets.json` keeps the older rules for this milestone. There the vendor name
+can win over protocol evidence, so it can misclassify a device. Example, kept
+as a test (`TestDLinkPrinterWhatEachEndpointReturns`): a D-Link device that
+offers IPP and answers with a CUPS banner is `router` / `low` in
+`/assets.json` and `printer` / `high` in `/v2/assets.json`, with the evidence
+listed. New consumers should read `/v2/assets.json`. The legacy behaviour will
+be reviewed once it is known which consumers rely on it.
+
 Confidence rules in `/v2/assets.json`: clues come from LLDP/CDP (strongest),
 mDNS, HTTP/SSDP/gateway behaviour, hostname and vendor (weakest). Two agreeing
-sources give `high`; one protocol source gives `medium`; a hostname alone, or
-a vendor that makes essentially one kind of device, gives `low`. If sources
+sources give `high`; one protocol source gives `medium`; a hostname alone gives `low`. If sources
 disagree the result is at most `medium` and the conflicting items are listed.
-A vendor name alone never decides the type. With too little evidence the type
+A vendor name alone never decides the type, not even for the short list of
+vendors that make essentially one kind of device (Hikvision, Dahua, Epson,
+Brother and similar, see `fingerprints/devicetype.go`): their MAC prefix is only
+a hint in `type_basis` (`hint`, `corroborating` or `conflicting`) and never
+changes the confidence. If protocol evidence disagrees with the hint, the
+protocol evidence wins and the hint is listed as `conflicting`. With too little evidence the type
 stays `unknown`, and `type_note` says why. `/assets.json` keeps the older rules
 (the vendor guess still applies there).
 

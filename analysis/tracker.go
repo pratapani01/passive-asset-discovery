@@ -471,13 +471,20 @@ func (t *Tracker) build() []record {
 // Snapshot is the content of /assets.json. It has one record per MAC address,
 // as before: when a MAC address was seen in several scopes (interface or VLAN),
 // the most recently seen one is shown. /v2/assets.json has all of them.
+// Snapshot is the /assets.json list: one record per MAC address. When a MAC
+// was seen in several scopes (capture interface + VLAN) the record of the scope
+// observed most recently is kept; /v2/assets.json (SnapshotV2) shows them all.
 func (t *Tracker) Snapshot() []Asset {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
 	newest := map[string]record{}
 	for _, r := range t.build() {
-		if have, ok := newest[r.v1.MAC]; !ok || r.end.After(have.end) {
+		// The scope seen most recently wins (latest packet time). If two scopes
+		// were last seen at the same instant, the one with the smaller id wins,
+		// so the answer does not depend on map order.
+		if have, ok := newest[r.v1.MAC]; !ok || r.end.After(have.end) ||
+			(r.end.Equal(have.end) && r.v2.ID < have.v2.ID) {
 			newest[r.v1.MAC] = r
 		}
 	}
