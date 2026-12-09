@@ -113,7 +113,7 @@ it.
 | `/assets.json` | The device list as JSON, one record per MAC. Format kept compatible with existing consumers (v1 fields and category values). |
 | `/v2/assets.json` | Scoped records: one per capture interface + MAC + VLAN, with IPv4 current/tentative/history, structured evidence (claim, frame, derived), `type_basis` and `type_note`, and the networks seen. |
 | `/network.json` | Subnet, gateway and device count. |
-| `/status.json` | Capture state (`starting`, `running`, `idle`, `stopped`, `failed`, `permission_required`), packet, skipped and dropped counters, and the error if any. |
+| `/status.json` | Capture state (`starting`, `running`, `idle`, `reconnecting`, `stopped`, `failed`, `permission_required`), packet, skipped and dropped counters, and the error if any. |
 
 ## Output format
 
@@ -279,6 +279,7 @@ source of packets can be added without changing the analysis code.
 - Native live capture has been tried on Windows 11 (build 26300) with Wi-Fi
   only. Frames are read after Windows has decrypted them; frames that are still
   encrypted, management frames and A-MSDU frames are counted as skipped.
+- If a live capture ends by itself (adapter reset, Windows stops the session) or the computer sleeps, the tool starts a new capture after a short wait (2 s, growing to 30 s). `/status.json` shows `reconnecting` and a `restarts` counter, and the devices found so far are kept. A missing Administrator permission is not retried. Packets sent while the computer was asleep are not captured. Tested with fake sources only; not yet tried on a real sleep and wake.
 - Memory is bounded: at most 20000 devices (the least recently seen tenth is dropped when the limit is reached, the gateway is kept, and the viewer shows how many were dropped), 32 evidence entries and 64 open ports per device, 256 HTTP streams, 512 mDNS hosts.
 - Only Ethernet capture files are read. A file with another link type, or a pcapng file that mixes link types, is rejected with an error instead of looking like an empty network.
 - Linux and macOS live capture is out of scope; the `tshark` path is legacy and unverified. Windows Wi-Fi capture shows no VLAN tags, so VLAN is reported as unknown there.

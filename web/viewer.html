@@ -37,7 +37,7 @@
 
     #capture { border-left: 5px solid #9ca3af; }
     #capture.running { border-left-color: #16a34a; }
-    #capture.idle { border-left-color: #d97706; }
+    #capture.idle, #capture.reconnecting { border-left-color: #d97706; }
     #capture.failed, #capture.permission_required, #capture.partial { border-left-color: #b00020; }
 
     #network { font-weight: 600; margin-bottom: 16px; }
@@ -147,7 +147,8 @@
       stopped: 'Not capturing (capture file or stopped)',
       failed: 'Capture failed',
       permission_required: 'Permission required',
-      partial: 'Partial result: the capture file ended early'
+      partial: 'Partial result: the capture file ended early',
+      reconnecting: 'Capture interrupted, starting again'
     };
 
     async function showCapture() {
@@ -170,6 +171,7 @@
             '  |  dropped: ' + s.dropped +
             '  |  undecodable: ' + s.undecodable;
         }
+        if (s.restarts) text += '  |  restarts: ' + s.restarts;
         if (s.error) text += '  |  ' + s.error;
         el.textContent = text;
       } catch (e) {

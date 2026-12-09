@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/signal"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
@@ -89,50 +88,38 @@ func main() {
 		// depends on the platform: the Windows Wi-Fi capture delivers frames
 		// without them, so the VLAN is reported as unknown.
 		tracker.SetCapture(func(gopacket.Packet) string { return "live:" + iface }, capture.LiveShowsVLANTags)
-		var mu sync.Mutex
-		var src capture.PacketSource
-		closed := false
-		stop = func() {
-			mu.Lock()
-			defer mu.Unlock()
-			closed = true
-			if src != nil {
-				src.Close()
-			}
+		// The capture is restarted if it ends by itself (adapter reset, the
+		// computer slept). The viewer starts even if the capture cannot, so
+		// /status.json can say why (for example: permission required).
+		sup := &capture.Supervisor{
+			Status: status,
+			Open: func() (capture.PacketSource, error) {
+				opened, err := capture.OpenLive(iface, *tshark, status)
+				if err != nil {
+					fmt.Fprintln(os.Stderr, "capture failed:", err)
+					return nil, err
+				}
+				fmt.Fprintf(os.Stderr, "Listening on %s (passive, nothing is sent)\n", iface)
+				return opened, nil
+			},
+			Consume: func(src capture.PacketSource) error {
+				err := tracker.Consume(src)
+				msg := "capture ended"
+				if err != nil {
+					msg += ": " + err.Error()
+				}
+				if d, ok := src.(interface{ Diagnostics() string }); ok && d.Diagnostics() != "" {
+					msg += " (" + d.Diagnostics() + ")"
+				}
+				fmt.Fprintln(os.Stderr, msg)
+				return err
+			},
 		}
-
-		// The viewer starts even if the capture cannot, so /status.json can
-		// say why (for example: permission required).
-		go func() {
-			opened, err := capture.OpenLive(iface, *tshark, status)
-			if err != nil {
-				status.Fail(err, capture.IsPermission(err))
-				fmt.Fprintln(os.Stderr, "capture failed:", err)
-				return
-			}
-			mu.Lock()
-			src = opened
-			stopped := closed
-			mu.Unlock()
-			if stopped {
-				opened.Close()
-				return
-			}
-
-			fmt.Fprintf(os.Stderr, "Listening on %s (passive, nothing is sent)\n", iface)
-			err = tracker.Consume(opened)
-			msg := "capture stopped"
-			if err != nil {
-				status.Fail(err, capture.IsPermission(err))
-				msg += ": " + err.Error()
-			} else {
-				status.SetState(capture.StateStopped)
-			}
-			if d, ok := opened.(interface{ Diagnostics() string }); ok && d.Diagnostics() != "" {
-				msg += " (" + d.Diagnostics() + ")"
-			}
-			fmt.Fprintln(os.Stderr, msg)
-		}()
+		stop = func() {
+			sup.Stop()
+			status.SetState(capture.StateStopped)
+		}
+		go sup.Run()
 	} else {
 		pcap, err := capture.NewPCAPSource(args[0])
 		if err != nil {

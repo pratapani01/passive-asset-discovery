@@ -16,7 +16,8 @@ const (
 	StateStopped            State = "stopped"
 	StateFailed             State = "failed"
 	StatePermissionRequired State = "permission_required"
-	StatePartial            State = "partial" // a recorded file that ended early
+	StatePartial            State = "partial"      // a recorded file that ended early
+	StateReconnecting       State = "reconnecting" // live capture ended or the system slept; trying again
 )
 
 // idleAfter is how long a running capture may stay silent before it is
@@ -33,6 +34,7 @@ type Status struct {
 	Skipped     uint64 `json:"skipped"`             // frames seen but not usable (management, encrypted, ...)
 	Dropped     uint64 `json:"dropped"`             // frames lost because the analysis fell behind
 	Undecodable uint64 `json:"undecodable"`         // frames the decoder could not read
+	Restarts    uint64 `json:"restarts,omitempty"`  // times the live capture was started again
 	Error       string `json:"error,omitempty"`
 	Since       string `json:"since,omitempty"`
 	LastSeen    string `json:"last_packet,omitempty"`
@@ -85,7 +87,7 @@ func (t *StatusTracker) SetState(s State) {
 		t.s.State = s
 		t.since = t.now()
 	}
-	if s != StateFailed && s != StatePermissionRequired && s != StatePartial {
+	if s != StateFailed && s != StatePermissionRequired && s != StatePartial && s != StateReconnecting {
 		t.s.Error = ""
 	}
 }
@@ -99,6 +101,16 @@ func (t *StatusTracker) Fail(err error, permission bool) {
 	t.SetState(state)
 	t.mu.Lock()
 	t.s.Error = err.Error()
+	t.mu.Unlock()
+}
+
+// Reconnecting records why the live capture ended and that it will be started
+// again.
+func (t *StatusTracker) Reconnecting(err error) {
+	t.SetState(StateReconnecting)
+	t.mu.Lock()
+	t.s.Error = err.Error()
+	t.s.Restarts++
 	t.mu.Unlock()
 }
 
