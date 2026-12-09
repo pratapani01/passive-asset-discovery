@@ -276,7 +276,7 @@ source of packets can be added without changing the analysis code.
   only known once such traffic has been seen.
 - The inventory lives in memory and is lost when the tool stops.
 - The viewer has no login. Keep the default local address unless the network is
-  trusted.
+  trusted. On the default local address the viewer refuses requests whose Host header is not `localhost`, `127.0.0.1` or `[::1]` (this blocks DNS rebinding from a web page on another site) and sends headers that stop other sites from framing it or loading scripts into it. With `-addr :8080` the Host check is off, because the computer's name or IP is then a normal value.
 - Native live capture has been tried on Windows 11 (build 26300) with Wi-Fi
   only. Frames are read after Windows has decrypted them; frames that are still
   encrypted, management frames and A-MSDU frames are counted as skipped.

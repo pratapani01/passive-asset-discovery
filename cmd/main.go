@@ -172,7 +172,7 @@ func main() {
 			fatal(err.Error())
 		}
 	}
-	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	srv := &http.Server{Handler: protect(mux, *addr), ReadHeaderTimeout: 5 * time.Second}
 	if err := srv.Serve(ln); err != nil {
 		stop()
 		fatal(err.Error())
