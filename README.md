@@ -112,6 +112,7 @@ it.
 | `/viewer.html` | The device table. It refreshes every 3 seconds. |
 | `/assets.json` | The device list as JSON, one record per MAC. Format kept compatible with existing consumers (v1 fields and category values). |
 | `/v2/assets.json` | Scoped records: one per capture interface + MAC + VLAN, with IPv4 current/tentative/history, structured evidence (claim, frame, derived), `type_basis` and `type_note`, and the networks seen. |
+| `/v2/assets.csv` | The same devices as a CSV file for a spreadsheet, one row per interface + VLAN + MAC. The viewer has a "Download CSV" link. Text that could run as a formula is prefixed with an apostrophe. |
 | `/network.json` | Subnet, gateway and device count. |
 | `/status.json` | Capture state (`starting`, `running`, `idle`, `reconnecting`, `stopped`, `failed`, `permission_required`), packet, skipped and dropped counters, and the error if any. |
 
